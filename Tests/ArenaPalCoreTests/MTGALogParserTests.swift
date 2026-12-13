@@ -1,0 +1,109 @@
+import XCTest
+@testable import ArenaPalCore
+
+final class MTGALogParserTests: XCTestCase {
+    func testJSONExtractorHandlesStreamedChunksAndEscapedStrings() {
+        let extractor = LogJSONExtractor()
+        let part1 = "[UnityCrossThreadLogger] <== Event {\"text\":\"hello {world} \\\"quoted\\\"\",\"nested\":{\"a\":"
+        let part2 = "42}}\n[UnityCrossThreadLogger] plain line\n{\"second\":true}"
+
+        let first = extractor.feed(part1)
+        XCTAssertTrue(first.isEmpty)
+
+        let second = extractor.feed(part2)
+        XCTAssertEqual(second.count, 2)
+        XCTAssertEqual((second[0]["nested"] as? [String: Any])?["a"] as? Int, 42)
+        XCTAssertEqual(second[1]["second"] as? Bool, true)
+    }
+
+    func testFullMatchLifecycleParsing() {
+        let parser = MTGALogParser()
+        let logChunk = """
+        [UnityCrossThreadLogger]{"authenticateResponse":{"clientId":"user-me","screenName":"Hero#1111"}}
+        [UnityCrossThreadLogger]{"Courses":[{"InternalEventName":"Premier_Draft_FDN","CourseDeck":{"id":"deck-99","name":"Boros Aggro","mainDeck":[{"cardId":91522,"quantity":3}]}}]}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_Playing","gameRoomConfig":{"matchId":"match-xyz","eventId":"Premier_Draft_FDN","reservedPlayers":[{"userId":"user-me","playerName":"Hero#1111","systemSeatId":1,"teamId":1,"eventId":"Premier_Draft_FDN"},{"userId":"user-opp","playerName":"Villain#9999","systemSeatId":2,"teamId":2,"eventId":"Premier_Draft_FDN"}]}}}}
+        [UnityCrossThreadLogger]{"greToClientEvent":{"greToClientMessages":[{"type":"GREMessageType_DieRollResultsResp","systemSeatIds":[1],"dieRollResultsResp":{"playerDieRolls":[{"systemSeatId":1,"rollValue":19},{"systemSeatId":2,"rollValue":5}]}},{"type":"GREMessageType_GameStateMessage","gameStateMessage":{"turnInfo":{"turnNumber":3,"activePlayer":1},"players":[{"systemSeatNumber":1,"lifeTotal":18},{"systemSeatNumber":2,"lifeTotal":12}],"gameObjects":[{"instanceId":50,"grpId":91601,"ownerSeatId":2,"visibility":"Public"},{"instanceId":50,"grpId":91601,"ownerSeatId":2,"visibility":"Public"},{"instanceId":51,"grpId":91612,"ownerSeatId":2,"visibility":"Public"},{"instanceId":52,"grpId":91522,"ownerSeatId":1,"visibility":"Public"}]}}]}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_MatchCompleted","gameRoomConfig":{"matchId":"match-xyz"},"finalMatchResult":{"matchId":"match-xyz","winningTeamId":1,"resultList":[{"scope":"MatchScope_Game","winningTeamId":1},{"scope":"MatchScope_Match","winningTeamId":1}]}}}}
+        """
+
+        let events = parser.feed(text: logChunk)
+
+        let activeUpdates = events.compactMap { event -> ActiveMatchState? in
+            if case .activeMatchUpdated(let state) = event { return state }
+            return nil
+        }
+        XCTAssertFalse(activeUpdates.isEmpty)
+        let latestActive = activeUpdates.last!
+        XCTAssertEqual(latestActive.deckName, "Boros Aggro")
+        XCTAssertEqual(latestActive.format, "Premier Draft")
+        XCTAssertEqual(latestActive.opponentName, "Villain#9999")
+        XCTAssertEqual(latestActive.onPlay, true)
+        XCTAssertEqual(latestActive.turnNumber, 3)
+        XCTAssertEqual(latestActive.localLife, 18)
+        XCTAssertEqual(latestActive.opponentLife, 12)
+        // Instance 50 seen twice should still count once; instance 52 belongs to local player
+        XCTAssertEqual(latestActive.opponentSeenCardCounts, [91601: 1, 91612: 1])
+
+        let completed = events.compactMap { event -> MatchRecord? in
+            if case .matchCompleted(let match) = event { return match }
+            return nil
+        }
+        XCTAssertEqual(completed.count, 1)
+        let finalMatch = completed[0]
+        XCTAssertEqual(finalMatch.id, "match-xyz")
+        XCTAssertEqual(finalMatch.result, .win)
+        XCTAssertEqual(finalMatch.gamesWon, 1)
+        XCTAssertEqual(finalMatch.gamesLost, 0)
+        XCTAssertEqual(finalMatch.opponentSeenCardIds, [91601, 91612])
+    }
+
+    func testParsesCourseDeckSummarySiblingAndStringifiedPayloadEnvelopes() {
+        let parser = MTGALogParser()
+        let logChunk = """
+        [UnityCrossThreadLogger]{"Payload":"{\\"deckLists\\":[{\\"id\\":\\"deck-rakdos-1\\",\\"name\\":\\"Rakdos Midrange\\",\\"format\\":\\"Standard\\",\\"mainDeck\\":[{\\"id\\":91601,\\"quantity\\":4}]}]}"}
+        [UnityCrossThreadLogger]{"Courses":[{"CourseId":"course-1","InternalEventName":"Ladder","CourseDeckSummary":{"DeckId":"deck-rakdos-1","Name":"Rakdos Midrange","Attributes":[{"name":"Format","value":"Standard"}]},"CourseDeck":{"MainDeck":[{"cardId":91601,"quantity":4}],"Sideboard":[]}},{"CourseId":"course-empty","InternalEventName":"Premier_Draft_FDN","CourseDeckSummary":{"DeckId":"draft-1","Name":"?"},"CourseDeck":{"MainDeck":[{"cardId":91522,"quantity":2}]}}]}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_Playing","gameRoomConfig":{"matchId":"match-course-1","eventId":"Ladder","reservedPlayers":[{"userId":"me","playerName":"Me#1","systemSeatId":1,"teamId":1,"eventId":"Ladder"},{"userId":"opp","playerName":"Opp#2","systemSeatId":2,"teamId":2,"eventId":"Ladder"}]}}}}
+        """
+
+        let events = parser.feed(text: logChunk)
+        let activeUpdates = events.compactMap { event -> ActiveMatchState? in
+            if case .activeMatchUpdated(let state) = event { return state }
+            return nil
+        }
+        XCTAssertEqual(activeUpdates.last?.deckId, "deck-rakdos-1")
+        XCTAssertEqual(activeUpdates.last?.deckName, "Rakdos Midrange")
+        XCTAssertEqual(parser.knownDecks["deck-rakdos-1"]?.name, "Rakdos Midrange")
+        XCTAssertEqual(parser.knownDecks["draft-1"]?.name, "Premier Draft Deck")
+    }
+
+    func testParsesBrawlCommanderFromCommandZone() {
+        let parser = MTGALogParser()
+        let logChunk = """
+        [UnityCrossThreadLogger]{"Courses":[{"CourseId":"brawl-1","InternalEventName":"Historic_Brawl","CourseDeckSummary":{"DeckId":"brawl-deck-1","Name":"Atraxa Superfriends"},"CourseDeck":{"CommandZone":[{"cardId":84001,"quantity":1}],"MainDeck":[{"cardId":91601,"quantity":1}],"Sideboard":[]}}]}
+        [UnityCrossThreadLogger]{"deckLists":[{"id":"brawl-deck-2","name":"Sheoldred Brawl","format":"Brawl","commandZoneGRPIds":[91601],"mainDeck":[{"id":91612,"quantity":1}]}]}
+        """
+
+        _ = parser.feed(text: logChunk)
+        XCTAssertEqual(parser.knownDecks["brawl-deck-1"]?.commandZone, [CardCount(grpId: 84001, quantity: 1)])
+        XCTAssertEqual(parser.knownDecks["brawl-deck-2"]?.commandZone, [CardCount(grpId: 91601, quantity: 1)])
+    }
+
+    func testDetectsOpponentCommanderFromZoneTypeCommand() {
+        let parser = MTGALogParser()
+        let logChunk = """
+        [UnityCrossThreadLogger]{"authenticateResponse":{"clientId":"user-me","screenName":"Hero#1111"}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_Playing","gameRoomConfig":{"matchId":"brawl-match-1","eventId":"Historic_Brawl","reservedPlayers":[{"userId":"user-me","playerName":"Hero#1111","systemSeatId":1,"teamId":1,"eventId":"Historic_Brawl"},{"userId":"user-opp","playerName":"BrawlFoe#2222","systemSeatId":2,"teamId":2,"eventId":"Historic_Brawl"}]}}}}
+        [UnityCrossThreadLogger]{"greToClientEvent":{"greToClientMessages":[{"type":"GREMessageType_GameStateMessage","systemSeatIds":[1],"gameStateMessage":{"turnInfo":{"turnNumber":1,"activePlayer":1},"zones":[{"zoneId":31,"type":"ZoneType_Command","ownerSeatId":2,"objectInstanceIds":[901]}],"gameObjects":[{"instanceId":901,"grpId":84001,"ownerSeatId":2,"zoneId":31,"visibility":"Public"},{"instanceId":902,"grpId":91612,"ownerSeatId":2,"zoneId":20,"visibility":"Public"}]}}]}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_MatchCompleted","gameRoomConfig":{"matchId":"brawl-match-1"},"finalMatchResult":{"matchId":"brawl-match-1","winningTeamId":1,"resultList":[{"scope":"MatchScope_Match","winningTeamId":1}]}}}}
+        """
+
+        let events = parser.feed(text: logChunk)
+        let completed = events.compactMap { event -> MatchRecord? in
+            if case .matchCompleted(let match) = event { return match }
+            return nil
+        }
+        XCTAssertEqual(completed.count, 1)
+        XCTAssertEqual(completed[0].opponentCommanderCardIds, [84001])
+        XCTAssertEqual(completed[0].opponentSeenCardIds, [84001, 91612])
+    }
+}

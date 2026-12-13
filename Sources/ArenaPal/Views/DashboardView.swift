@@ -1,0 +1,1752 @@
+import SwiftUI
+import AppKit
+import Charts
+import UniformTypeIdentifiers
+import ArenaPalCore
+
+enum DashboardTab: String, CaseIterable, Identifiable {
+    case overview = "Overview"
+    case matches = "Matches"
+    case decks = "Decks"
+    case opponents = "Opponents"
+    case settings = "Settings & Tools"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .overview: return "gauge.with.dots.needle.33percent"
+        case .matches: return "list.bullet.rectangle"
+        case .decks: return "square.stack.3d.up"
+        case .opponents: return "person.2"
+        case .settings: return "gearshape"
+        }
+    }
+}
+
+struct DashboardView: View {
+    @ObservedObject var store: TrackerStore
+
+    @State private var selectedTab: DashboardTab = .overview
+
+    var body: some View {
+        NavigationSplitView {
+            List(DashboardTab.allCases, selection: $selectedTab) { tab in
+                Label(tab.rawValue, systemImage: tab.icon)
+                    .tag(tab)
+            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 205)
+        } detail: {
+            Group {
+                switch selectedTab {
+                case .overview:
+                    OverviewTabView(store: store)
+                case .matches:
+                    MatchesTabView(store: store)
+                case .decks:
+                    DecksTabView(store: store)
+                case .opponents:
+                    OpponentsTabView(store: store)
+                case .settings:
+                    SettingsTabView(store: store)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 900, minHeight: 600)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    Task { await store.refreshAll() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .help("Refresh statistics from local SQLite database")
+            }
+        }
+    }
+}
+
+// MARK: - Overview Tab
+
+private enum DailyRangeFilter: String, CaseIterable, Identifiable {
+    case sevenDays = "7D"
+    case fourteenDays = "14D"
+    case thirtyDays = "30D"
+    case all = "All"
+
+    var id: String { rawValue }
+
+    var dayCount: Int? {
+        switch self {
+        case .sevenDays: return 7
+        case .fourteenDays: return 14
+        case .thirtyDays: return 30
+        case .all: return nil
+        }
+    }
+}
+
+private struct OverviewTabView: View {
+    @ObservedObject var store: TrackerStore
+    @State private var dailyRange: DailyRangeFilter = .fourteenDays
+
+    private func filteredDailyStats(from stats: DashboardStats) -> [DailyMatchStats] {
+        guard let days = dailyRange.dayCount else { return stats.dailyStats }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: Date())
+        guard let cutoff = cal.date(byAdding: .day, value: -(days - 1), to: today) else {
+            return stats.dailyStats
+        }
+        return stats.dailyStats.filter { $0.day >= cutoff }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Match Statistics Overview")
+                            .font(.title2.bold())
+                        Text(store.watcherStatus.label)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.matches.isEmpty {
+                        Button("Load Sample Data") {
+                            Task { await store.loadSampleHistory() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+
+                let stats = store.dashboardStats
+                LazyVGrid(columns: [
+                    GridItem(.flexible()),
+                    GridItem(.flexible()),
+                    GridItem(.flexible()),
+                    GridItem(.flexible())
+                ], spacing: 12) {
+                    kpiCard(title: "Overall Win Rate", value: stats.totalMatches > 0 ? FormatHelpers.percent(stats.winRate) : "—", subtitle: "\(stats.wins)W - \(stats.losses)L (\(stats.totalMatches) matches)")
+                    kpiCard(title: "On The Play", value: FormatHelpers.optionalPercent(stats.playWinRate), subtitle: "\(stats.playWins)W - \(stats.playLosses)L")
+                    kpiCard(title: "On The Draw", value: FormatHelpers.optionalPercent(stats.drawWinRate), subtitle: "\(stats.drawWins)W - \(stats.drawLosses)L")
+                    kpiCard(title: "Tracked Opponents", value: "\(stats.uniqueOpponents)", subtitle: streakLabel(stats.currentStreak))
+                }
+
+                dailyPerformanceSection(stats: stats)
+
+                HStack(alignment: .top, spacing: 16) {
+                    // Format Breakdown
+                    GroupBox("Performance by Format") {
+                        if stats.formatBreakdowns.isEmpty {
+                            Text("No matches recorded yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 120)
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(stats.formatBreakdowns) { item in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(item.format)
+                                                .font(.subheadline.weight(.medium))
+                                            Spacer()
+                                            Text("\(item.wins)W - \(item.losses)L (\(FormatHelpers.percent(item.winRate)))")
+                                                .font(.caption.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        ProgressView(value: item.winRate)
+                                            .tint(item.winRate >= 0.5 ? .green : .orange)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 6)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    // Top Decks
+                    GroupBox("Top Decks") {
+                        if store.deckSummaries.isEmpty {
+                            Text("No decks recorded yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, minHeight: 120)
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(store.deckSummaries.prefix(5)) { deck in
+                                    HStack {
+                                        ManaPipsView(colors: deck.colors)
+                                        VStack(alignment: .leading) {
+                                            Text(deck.name)
+                                                .font(.subheadline.weight(.medium))
+                                            Text(deck.format.isEmpty ? "Constructed" : deck.format)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Text("\(deck.wins)-\(deck.losses)")
+                                            .font(.caption.monospacedDigit().weight(.semibold))
+                                        Text(FormatHelpers.percent(deck.winRate))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(deck.winRate >= 0.5 ? .green : .secondary)
+                                            .frame(width: 48, alignment: .trailing)
+                                    }
+                                    Divider()
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+
+                GroupBox("Recent Matches") {
+                    if store.matches.isEmpty {
+                        Text("Play a match in MTG Arena or click \"Load Sample Data\" / \"Simulate Live Match\" to preview.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding()
+                    } else {
+                        VStack(spacing: 6) {
+                            ForEach(store.matches.prefix(8)) { match in
+                                HStack(spacing: 10) {
+                                    ResultBadge(result: match.result)
+                                        .frame(width: 58, alignment: .leading)
+                                    Text(match.deckName)
+                                        .font(.subheadline.weight(.medium))
+                                        .frame(width: 170, alignment: .leading)
+                                        .lineLimit(1)
+                                    Text("vs \(match.opponentName)")
+                                        .font(.subheadline)
+                                        .frame(width: 160, alignment: .leading)
+                                        .lineLimit(1)
+                                    ManaPipsView(colors: match.opponentColors)
+                                    Spacer()
+                                    Text(match.onPlay == true ? "Play" : (match.onPlay == false ? "Draw" : "—"))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Text(match.format)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 90, alignment: .trailing)
+                                    Text(match.startedAt, style: .relative)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 75, alignment: .trailing)
+                                }
+                                .padding(.vertical, 3)
+                                Divider()
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func kpiCard(title: String, value: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.title.bold().monospacedDigit())
+            Text(subtitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func streakLabel(_ streak: Int) -> String {
+        if streak > 0 { return "Current streak: \(streak)W" }
+        if streak < 0 { return "Current streak: \(abs(streak))L" }
+        return "No active streak"
+    }
+
+    @ViewBuilder
+    private func dailyPerformanceSection(stats: DashboardStats) -> some View {
+        let daily = filteredDailyStats(from: stats)
+        let totalWins = daily.reduce(0) { $0 + $1.wins }
+        let totalLosses = daily.reduce(0) { $0 + $1.losses }
+        let totalMatches = daily.reduce(0) { $0 + $1.totalMatches }
+        let totalDuration = daily.reduce(0.0) { $0 + $1.totalDurationSeconds }
+        let avgPerDay = daily.isEmpty ? 0.0 : Double(totalMatches) / Double(daily.count)
+
+        GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Daily Activity & Win Rate")
+                            .font(.headline)
+                        if !daily.isEmpty {
+                            Text("\(daily.count) active \(daily.count == 1 ? "day" : "days") • \(totalWins)W - \(totalLosses)L • \(String(format: "%.1f", avgPerDay)) matches/day • \(formatTotalHours(totalDuration)) played")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Picker("Range", selection: $dailyRange) {
+                        ForEach(DailyRangeFilter.allCases) { range in
+                            Text(range.rawValue).tag(range)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 200)
+                }
+
+                if daily.isEmpty {
+                    Text("No matches in this date range yet.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 140)
+                } else {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Matches per Day (Wins / Losses)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Chart {
+                                ForEach(daily) { item in
+                                    if item.wins > 0 {
+                                        BarMark(
+                                            x: .value("Day", item.day, unit: .day),
+                                            y: .value("Matches", item.wins)
+                                        )
+                                        .foregroundStyle(by: .value("Outcome", "Wins"))
+                                    }
+                                    if item.losses > 0 {
+                                        BarMark(
+                                            x: .value("Day", item.day, unit: .day),
+                                            y: .value("Matches", item.losses)
+                                        )
+                                        .foregroundStyle(by: .value("Outcome", "Losses"))
+                                    }
+                                }
+                            }
+                            .chartForegroundStyleScale([
+                                "Wins": Color.green.opacity(0.85),
+                                "Losses": Color.red.opacity(0.80)
+                            ])
+                            .chartYAxis {
+                                AxisMarks(position: .leading)
+                            }
+                            .frame(height: 180)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Daily Win Rate (%)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Chart {
+                                RuleMark(y: .value("50%", 50))
+                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                                    .foregroundStyle(.secondary.opacity(0.6))
+
+                                ForEach(daily.filter { $0.decidedMatches > 0 }) { item in
+                                    let pct = item.winRate * 100.0
+                                    AreaMark(
+                                        x: .value("Day", item.day, unit: .day),
+                                        y: .value("Win %", pct)
+                                    )
+                                    .foregroundStyle(
+                                        LinearGradient(
+                                            colors: [Color.accentColor.opacity(0.28), Color.accentColor.opacity(0.02)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+
+                                    LineMark(
+                                        x: .value("Day", item.day, unit: .day),
+                                        y: .value("Win %", pct)
+                                    )
+                                    .foregroundStyle(Color.accentColor)
+                                    .lineStyle(StrokeStyle(lineWidth: 2))
+
+                                    PointMark(
+                                        x: .value("Day", item.day, unit: .day),
+                                        y: .value("Win %", pct)
+                                    )
+                                    .foregroundStyle(pct >= 50 ? Color.green : Color.orange)
+                                }
+                            }
+                            .chartYScale(domain: 0...100)
+                            .chartYAxis {
+                                AxisMarks(position: .leading, values: [0, 25, 50, 75, 100]) { value in
+                                    AxisGridLine()
+                                    AxisValueLabel {
+                                        if let v = value.as(Int.self) {
+                                            Text("\(v)%")
+                                        }
+                                    }
+                                }
+                            }
+                            .frame(height: 180)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+
+                    Divider()
+
+                    // Per-day breakdown table (newest first)
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("Date").frame(width: 110, alignment: .leading)
+                            Text("Record").frame(width: 75, alignment: .leading)
+                            Text("Win %").frame(width: 65, alignment: .trailing)
+                            Text("On Play").frame(width: 70, alignment: .trailing)
+                            Text("On Draw").frame(width: 70, alignment: .trailing)
+                            Spacer()
+                            Text("Time Played").frame(width: 90, alignment: .trailing)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                        ForEach(daily.reversed().prefix(14)) { item in
+                            HStack {
+                                Text(item.day.formatted(date: .abbreviated, time: .omitted))
+                                    .frame(width: 110, alignment: .leading)
+                                Text("\(item.wins)W - \(item.losses)L")
+                                    .monospacedDigit()
+                                    .frame(width: 75, alignment: .leading)
+                                Text(item.decidedMatches > 0 ? FormatHelpers.percent(item.winRate) : "—")
+                                    .monospacedDigit()
+                                    .foregroundStyle(item.winRate >= 0.5 ? .green : .secondary)
+                                    .frame(width: 65, alignment: .trailing)
+                                Text(FormatHelpers.optionalPercent(item.playWinRate))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 70, alignment: .trailing)
+                                Text(FormatHelpers.optionalPercent(item.drawWinRate))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 70, alignment: .trailing)
+                                Spacer()
+                                Text(formatTotalHours(item.totalDurationSeconds))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 90, alignment: .trailing)
+                            }
+                            .font(.caption)
+                            .padding(.vertical, 2)
+                            Divider()
+                        }
+                    }
+                }
+            }
+            .padding(6)
+        }
+    }
+
+    private func formatTotalHours(_ seconds: Double) -> String {
+        let totalMins = Int(max(0, seconds)) / 60
+        let hrs = totalMins / 60
+        let mins = totalMins % 60
+        if hrs > 0 {
+            return "\(hrs)h \(mins)m"
+        }
+        return "\(mins)m"
+    }
+}
+
+// MARK: - Matches Tab
+
+private struct MatchesTabView: View {
+    @ObservedObject var store: TrackerStore
+    @State private var searchText = ""
+    @State private var selectedFormat = "All"
+    @State private var selectedMatchId: String?
+
+    private var availableFormats: [String] {
+        let formats = Set(store.matches.map { $0.format }.filter { !$0.isEmpty })
+        return ["All"] + formats.sorted()
+    }
+
+    private var filteredMatches: [MatchRecord] {
+        store.matches.filter { m in
+            let formatOK = selectedFormat == "All" || m.format == selectedFormat
+            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if q.isEmpty { return formatOK }
+            return formatOK && (
+                m.deckName.lowercased().contains(q)
+                || m.opponentName.lowercased().contains(q)
+                || m.format.lowercased().contains(q)
+                || m.notes.lowercased().contains(q)
+            )
+        }
+    }
+
+    private var selectedMatch: MatchRecord? {
+        filteredMatches.first { $0.id == selectedMatchId } ?? filteredMatches.first
+    }
+
+    var body: some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                HStack {
+                    TextField("Search matches, decks, opponents...", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                    Picker("Format", selection: $selectedFormat) {
+                        ForEach(availableFormats, id: \.self) { fmt in
+                            Text(fmt).tag(fmt)
+                        }
+                    }
+                    .frame(width: 150)
+                }
+                .padding(12)
+
+                Divider()
+
+                List(filteredMatches, selection: $selectedMatchId) { match in
+                    HStack(spacing: 10) {
+                        ResultBadge(result: match.result)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(match.deckName) vs \(match.opponentName)")
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            HStack(spacing: 8) {
+                                Text(match.format)
+                                if let onPlay = match.onPlay {
+                                    Text(onPlay ? "On Play" : "On Draw")
+                                }
+                                Text("\(match.turnCount) turns")
+                                Text(FormatHelpers.duration(match.durationSeconds))
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        ManaPipsView(colors: match.opponentColors)
+                    }
+                    .padding(.vertical, 3)
+                    .tag(match.id)
+                }
+            }
+            .frame(minWidth: 420)
+
+            // Match Inspector
+            if let match = selectedMatch {
+                MatchDetailInspectorView(store: store, match: match)
+                    .frame(minWidth: 300)
+            } else {
+                Text("Select a match to inspect details.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+private struct MatchDetailInspectorView: View {
+    @ObservedObject var store: TrackerStore
+    let match: MatchRecord
+    var onClose: (() -> Void)? = nil
+
+    @State private var resolvedCommanders: [ResolvedSeenCard] = []
+    @State private var resolvedCards: [ResolvedSeenCard] = []
+    @State private var noteDraft = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    ResultBadge(result: match.result)
+                    Text("\(match.gamesWon)-\(match.gamesLost)")
+                        .font(.headline.monospacedDigit())
+                    Spacer()
+                    Button(role: .destructive) {
+                        Task {
+                            await store.deleteMatch(id: match.id)
+                            onClose?()
+                        }
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                    .controlSize(.small)
+
+                    if let onClose {
+                        Button("Done") {
+                            onClose()
+                        }
+                        .keyboardShortcut(.cancelAction)
+                        .controlSize(.small)
+                    }
+                }
+
+                Text("\(match.deckName) vs \(match.opponentName)")
+                    .font(.title3.bold())
+
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Format:").foregroundStyle(.secondary)
+                        Text(match.format)
+                    }
+                    GridRow {
+                        Text("Play / Draw:").foregroundStyle(.secondary)
+                        Text(match.onPlay == true ? "On the Play" : (match.onPlay == false ? "On the Draw" : "Unknown"))
+                    }
+                    GridRow {
+                        Text("Duration:").foregroundStyle(.secondary)
+                        Text("\(FormatHelpers.duration(match.durationSeconds)) (\(match.turnCount) turns)")
+                    }
+                    GridRow {
+                        Text("Date:").foregroundStyle(.secondary)
+                        Text(match.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    GridRow {
+                        Text("Opp Colors:").foregroundStyle(.secondary)
+                        ManaPipsView(colors: match.opponentColors)
+                    }
+                    if !resolvedCommanders.isEmpty {
+                        GridRow {
+                            Text("Opp Commander:").foregroundStyle(.secondary)
+                            HStack(spacing: 4) {
+                                Image(systemName: "crown.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                Text(resolvedCommanders.map(\.displayName).joined(separator: " & "))
+                                    .fontWeight(.medium)
+                            }
+                        }
+                    }
+                }
+                .font(.subheadline)
+
+                Divider()
+
+                Text("Opponent Cards Seen (\(resolvedCards.count))")
+                    .font(.headline)
+
+                if resolvedCards.isEmpty {
+                    Text("No opponent cards logged for this match.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(resolvedCards) { card in
+                            HStack {
+                                Text(card.displayName)
+                                    .font(.subheadline)
+                                Spacer()
+                                if let mana = card.cardInfo?.manaCost, !mana.isEmpty {
+                                    Text(mana)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                Divider()
+
+                Text("Match Notes")
+                    .font(.headline)
+                TextEditor(text: $noteDraft)
+                    .font(.body)
+                    .frame(minHeight: 80)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+                HStack {
+                    Spacer()
+                    Button("Save Notes") {
+                        Task { await store.updateMatchNotes(id: match.id, notes: noteDraft) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(16)
+        }
+        .task(id: match.id) {
+            noteDraft = match.notes
+            resolvedCommanders = await store.resolveCards(forCardIds: match.opponentCommanderCardIds)
+            resolvedCards = await store.resolveCardsForMatch(match)
+        }
+    }
+}
+
+// MARK: - Decks Tab
+
+private struct DecksTabView: View {
+    @ObservedObject var store: TrackerStore
+    @State private var searchText = ""
+    @State private var selectedDeckId: String?
+    @State private var selectedVersionId: String?
+    @State private var commandZoneCards: [ResolvedSeenCard] = []
+    @State private var mainDeckCards: [ResolvedSeenCard] = []
+    @State private var sideboardCards: [ResolvedSeenCard] = []
+    @State private var versionAddedCards: [String: [ResolvedDiffCard]] = [:]
+    @State private var versionRemovedCards: [String: [ResolvedDiffCard]] = [:]
+    @State private var inferredDeckColors: [ManaColor] = []
+    @State private var previewedCardId: Int?
+
+    private var filteredDecks: [DeckSummary] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return store.deckSummaries }
+        return store.deckSummaries.filter {
+            $0.name.lowercased().contains(q)
+            || $0.format.lowercased().contains(q)
+        }
+    }
+
+    private var selectedSummary: DeckSummary? {
+        filteredDecks.first { $0.id == selectedDeckId } ?? filteredDecks.first
+    }
+
+    var body: some View {
+        HSplitView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    TextField("Search decks, format...", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                    Text("\(filteredDecks.count) decks")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(12)
+
+                Divider()
+
+                if filteredDecks.isEmpty {
+                    VStack(spacing: 8) {
+                        Text(store.deckSummaries.isEmpty ? "No decks tracked yet" : "No matching decks")
+                            .font(.headline)
+                        Text("Decks are automatically captured when you queue in MTG Arena with Detailed Logs enabled.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Table(filteredDecks, selection: $selectedDeckId) {
+                        TableColumn("Deck") { deck in
+                            HStack(spacing: 8) {
+                                ManaPipsView(colors: deck.colors)
+                                Text(deck.name)
+                                    .fontWeight(.medium)
+                            }
+                        }
+                        TableColumn("Format") { deck in
+                            Text(deck.format.isEmpty ? "Constructed" : deck.format)
+                        }
+                        TableColumn("Record") { deck in
+                            Text("\(deck.wins)W - \(deck.losses)L")
+                                .monospacedDigit()
+                        }
+                        TableColumn("Win %") { deck in
+                            Text(deck.totalDecided > 0 ? FormatHelpers.percent(deck.winRate) : "—")
+                                .monospacedDigit()
+                                .foregroundStyle(deck.winRate >= 0.5 ? .green : .secondary)
+                        }
+                        TableColumn("On Play") { deck in
+                            Text(FormatHelpers.optionalPercent(deck.playWinRate))
+                                .monospacedDigit()
+                        }
+                        TableColumn("On Draw") { deck in
+                            Text(FormatHelpers.optionalPercent(deck.drawWinRate))
+                                .monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .frame(minWidth: 440)
+
+            if let summary = selectedSummary {
+                let deckMatches = matches(for: summary)
+                let displayColors = summary.colors.isEmpty ? inferredDeckColors : summary.colors
+                let mainTotal = mainDeckCards.reduce(0) { $0 + $1.quantity }
+                let sideTotal = sideboardCards.reduce(0) { $0 + $1.quantity }
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(summary.name)
+                                    .font(.title2.bold())
+                                Text(summary.format.isEmpty ? "Constructed" : summary.format)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            ManaPipsView(colors: displayColors)
+                        }
+
+                        HStack(spacing: 10) {
+                            deckStatTile("Record", value: "\(summary.wins)W - \(summary.losses)L")
+                            deckStatTile("Win %", value: summary.totalDecided > 0 ? FormatHelpers.percent(summary.winRate) : "—")
+                            deckStatTile("On Play", value: FormatHelpers.optionalPercent(summary.playWinRate))
+                            deckStatTile("On Draw", value: FormatHelpers.optionalPercent(summary.drawWinRate))
+                        }
+
+                        Divider()
+
+                        if !commandZoneCards.isEmpty {
+                            HStack(spacing: 6) {
+                                Image(systemName: "crown.fill")
+                                    .foregroundStyle(.orange)
+                                    .font(.subheadline)
+                                Text("Commander")
+                                    .font(.headline)
+                            }
+
+                            VStack(spacing: 4) {
+                                ForEach(commandZoneCards) { card in
+                                    deckCardRow(card, isCommander: true)
+                                }
+                            }
+
+                            Divider()
+                        }
+
+                        HStack {
+                            Text("Main Deck (\(mainTotal))")
+                                .font(.headline)
+                            Spacer()
+                        }
+
+                        if mainDeckCards.isEmpty {
+                            Text("No card list captured for this deck yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(spacing: 4) {
+                                ForEach(mainDeckCards) { card in
+                                    deckCardRow(card)
+                                }
+                            }
+                        }
+
+                        if !sideboardCards.isEmpty {
+                            Divider()
+                            Text("Sideboard (\(sideTotal))")
+                                .font(.headline)
+                            VStack(spacing: 4) {
+                                ForEach(sideboardCards) { card in
+                                    deckCardRow(card)
+                                }
+                            }
+                        }
+
+                        let versions = store.deckVersionsByDeckId[summary.id] ?? []
+                        if !versions.isEmpty {
+                            Divider()
+                            HStack {
+                                Text("Version History (\(versions.count))")
+                                    .font(.headline)
+                                Spacer()
+                                if selectedVersionId != nil {
+                                    Button("Back to Current") {
+                                        selectedVersionId = nil
+                                    }
+                                    .font(.caption)
+                                    .buttonStyle(.link)
+                                }
+                            }
+
+                            VStack(spacing: 8) {
+                                ForEach(versions) { version in
+                                    deckVersionCard(version, isLatest: version.id == versions.first?.id)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        Text("Match History (\(deckMatches.count))")
+                            .font(.headline)
+
+                        if deckMatches.isEmpty {
+                            Text("No matches played with this deck yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(spacing: 6) {
+                                ForEach(deckMatches) { match in
+                                    HStack(spacing: 8) {
+                                        ResultBadge(result: match.result)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("vs \(match.opponentName)")
+                                                .font(.subheadline.weight(.medium))
+                                                .lineLimit(1)
+                                            HStack(spacing: 6) {
+                                                if let onPlay = match.onPlay {
+                                                    Text(onPlay ? "Play" : "Draw")
+                                                }
+                                                Text("\(match.turnCount) turns")
+                                                Text(FormatHelpers.duration(match.durationSeconds))
+                                                Text(match.startedAt, style: .relative)
+                                            }
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        ManaPipsView(colors: match.opponentColors)
+                                    }
+                                    .padding(.vertical, 3)
+                                    Divider()
+                                }
+                            }
+                        }
+                    }
+                    .padding(16)
+                }
+                .frame(minWidth: 320)
+                .onChange(of: summary.id, initial: true) { _, _ in
+                    selectedVersionId = nil
+                }
+                .task(id: "\(summary.id)-\(selectedVersionId ?? "latest")-\(store.decksById[summary.id]?.mainDeck.count ?? 0)-\(store.decksById[summary.id]?.commandZone.count ?? 0)-\((store.deckVersionsByDeckId[summary.id] ?? []).count)-\(store.cardDBStatus)") {
+                    inferredDeckColors = []
+                    let versions = store.deckVersionsByDeckId[summary.id] ?? []
+
+                    // Resolve diff cards for all versions
+                    var addedMap: [String: [ResolvedDiffCard]] = [:]
+                    var removedMap: [String: [ResolvedDiffCard]] = [:]
+                    for v in versions {
+                        if !v.addedCards.isEmpty {
+                            addedMap[v.id] = await store.resolveDiffCards(v.addedCards)
+                        }
+                        if !v.removedCards.isEmpty {
+                            removedMap[v.id] = await store.resolveDiffCards(v.removedCards)
+                        }
+                    }
+                    versionAddedCards = addedMap
+                    versionRemovedCards = removedMap
+
+                    let activeRecord: DeckRecord?
+                    if let selectedVersionId,
+                       let ver = versions.first(where: { $0.id == selectedVersionId }) {
+                        activeRecord = ver.asDeckRecord(colors: summary.colors)
+                    } else {
+                        activeRecord = store.decksById[summary.id]
+                    }
+
+                    if let record = activeRecord {
+                        let initial = await store.resolveCardsForDeck(record)
+                        commandZoneCards = initial.commandZone
+                        mainDeckCards = initial.main
+                        sideboardCards = initial.sideboard
+                        inferredDeckColors = collectColors(from: initial.commandZone + initial.main + initial.sideboard)
+
+                        let enriched = await store.enrichCardsForDeck(record)
+                        if !Task.isCancelled {
+                            commandZoneCards = enriched.commandZone
+                            mainDeckCards = enriched.main
+                            sideboardCards = enriched.sideboard
+                            inferredDeckColors = collectColors(from: enriched.commandZone + enriched.main + enriched.sideboard)
+                        }
+                    } else {
+                        commandZoneCards = []
+                        mainDeckCards = []
+                        sideboardCards = []
+                    }
+                }
+            } else {
+                Text("Select a deck to view its card list and match history.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func matches(for summary: DeckSummary) -> [MatchRecord] {
+        store.matches.filter { m in
+            if !m.deckId.isEmpty && m.deckId == summary.id {
+                return true
+            }
+            if summary.id == "name:\(m.deckName)" || (m.deckId.isEmpty && m.deckName == summary.name) {
+                return true
+            }
+            return false
+        }
+    }
+
+    private func deckStatTile(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.subheadline.monospacedDigit().bold())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func deckVersionCard(_ version: DeckVersionRecord, isLatest: Bool) -> some View {
+        let isSelected = selectedVersionId == version.id || (selectedVersionId == nil && isLatest)
+        let added = versionAddedCards[version.id] ?? []
+        let removed = versionRemovedCards[version.id] ?? []
+        let addedTotal = version.addedCards.reduce(0) { $0 + $1.quantity }
+        let removedTotal = version.removedCards.reduce(0) { $0 + $1.quantity }
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("v\(version.versionNumber)")
+                    .font(.caption.monospacedDigit().bold())
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(isLatest ? Color.accentColor.opacity(0.2) : Color.secondary.opacity(0.18), in: Capsule())
+
+                if isLatest {
+                    Text("Current")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+
+                Text(version.createdAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                if version.versionNumber == 1 && addedTotal == 0 && removedTotal == 0 {
+                    Text("Initial list")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 6) {
+                        if addedTotal > 0 {
+                            Text("+\(addedTotal)")
+                                .font(.caption2.monospacedDigit().bold())
+                                .foregroundStyle(.green)
+                        }
+                        if removedTotal > 0 {
+                            Text("-\(removedTotal)")
+                                .font(.caption2.monospacedDigit().bold())
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+            }
+
+            if !added.isEmpty || !removed.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(added) { item in
+                        HStack(spacing: 6) {
+                            Text("+\(item.quantity)x")
+                                .font(.caption.monospacedDigit().bold())
+                                .foregroundStyle(.green)
+                                .frame(width: 28, alignment: .leading)
+                            Text(item.displayName)
+                                .font(.caption)
+                            if item.section != .main {
+                                Text("[\(item.section.label)]")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    ForEach(removed) { item in
+                        HStack(spacing: 6) {
+                            Text("-\(item.quantity)x")
+                                .font(.caption.monospacedDigit().bold())
+                                .foregroundStyle(.red)
+                                .frame(width: 28, alignment: .leading)
+                            Text(item.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            if item.section != .main {
+                                Text("[\(item.section.label)]")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isSelected ? Color.accentColor.opacity(0.45) : Color.clear, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .onTapGesture {
+            selectedVersionId = isLatest ? nil : version.id
+        }
+    }
+
+    private func collectColors(from cards: [ResolvedSeenCard]) -> [ManaColor] {
+        var colors: [ManaColor] = []
+        for item in cards {
+            for c in item.cardInfo?.colors ?? [] where !colors.contains(c) {
+                colors.append(c)
+            }
+        }
+        return colors
+    }
+
+    private func deckCardRow(_ card: ResolvedSeenCard, isCommander: Bool = false) -> some View {
+        Button {
+            previewedCardId = card.id
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                cardThumbnail(urlString: card.cardInfo?.imageURL ?? "", width: 46, height: 64)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(card.quantity)x")
+                            .font(.caption.monospacedDigit().bold())
+                            .foregroundStyle(.secondary)
+                        Text(card.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer()
+                        if let mana = card.cardInfo?.manaCost, !mana.isEmpty {
+                            Text(mana)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let typeLine = card.cardInfo?.typeLine, !typeLine.isEmpty {
+                        Text(typeLine)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    if let rules = card.cardInfo?.rulesText, !rules.isEmpty {
+                        Text(rules)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                (isCommander ? Color.orange.opacity(0.12) : Color.secondary.opacity(0.08)),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isCommander ? Color.orange.opacity(0.35) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .popover(
+            isPresented: Binding(
+                get: { previewedCardId == card.id },
+                set: { if !$0 { previewedCardId = nil } }
+            ),
+            arrowEdge: .leading
+        ) {
+            cardPreviewPopover(card)
+        }
+    }
+
+    @ViewBuilder
+    private func cardThumbnail(urlString: String, width: CGFloat, height: CGFloat) -> some View {
+        if let url = URL(string: urlString), !urlString.isEmpty {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                case .failure:
+                    cardImagePlaceholder
+                case .empty:
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.quaternary.opacity(0.4))
+                @unknown default:
+                    cardImagePlaceholder
+                }
+            }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        } else {
+            cardImagePlaceholder
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+    }
+
+    private var cardImagePlaceholder: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(.quaternary.opacity(0.5))
+            Image(systemName: "photo")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func cardPreviewPopover(_ card: ResolvedSeenCard) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            cardThumbnail(urlString: card.cardInfo?.imageURL ?? "", width: 240, height: 335)
+
+            Text(card.displayName)
+                .font(.headline)
+
+            if let typeLine = card.cardInfo?.typeLine, !typeLine.isEmpty {
+                Text(typeLine)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            if let rules = card.cardInfo?.rulesText, !rules.isEmpty {
+                ScrollView {
+                    Text(rules)
+                        .font(.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 140)
+            }
+        }
+        .padding(14)
+        .frame(width: 268)
+    }
+}
+
+// MARK: - Opponents Tab
+
+private struct OpponentsTabView: View {
+    @ObservedObject var store: TrackerStore
+    @State private var searchText = ""
+    @State private var selectedOpponentId: String?
+    @State private var selectedOppDeckId: String?
+    @State private var selectedMatchForDetail: MatchRecord?
+    @State private var resolvedCommanders: [String: [ResolvedSeenCard]] = [:]
+    @State private var resolvedDeckCards: [String: [ResolvedSeenCard]] = [:]
+    @State private var editingDeckId: String?
+    @State private var deckNameDraft = ""
+    @State private var deckNotesDraft = ""
+    @State private var noteDraft = ""
+    @State private var tagsDraft = ""
+
+    private var filteredOpponents: [OpponentSummary] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.isEmpty { return store.opponents }
+        return store.opponents.filter {
+            $0.opponent.displayName.lowercased().contains(q)
+            || $0.opponent.notes.lowercased().contains(q)
+            || $0.opponent.tags.joined(separator: " ").lowercased().contains(q)
+            || $0.decks.contains(where: { $0.deck.name.lowercased().contains(q) })
+        }
+    }
+
+    private var selectedOpponent: OpponentSummary? {
+        filteredOpponents.first { $0.id == selectedOpponentId } ?? filteredOpponents.first
+    }
+
+    var body: some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                TextField("Search opponents, decks, notes, tags...", text: $searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .padding(12)
+                Divider()
+
+                List(filteredOpponents, selection: $selectedOpponentId) { summary in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(summary.opponent.displayName)
+                                .font(.subheadline.weight(.semibold))
+                            HStack(spacing: 6) {
+                                if summary.deckCount > 0 {
+                                    Text("\(summary.deckCount) \(summary.deckCount == 1 ? "deck" : "decks")")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                                if !summary.opponent.notes.isEmpty {
+                                    Text("• \(summary.opponent.notes)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        Spacer()
+                        ManaPipsView(colors: summary.recentColors)
+                        Text("\(summary.wins)-\(summary.losses)")
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                    .padding(.vertical, 3)
+                    .tag(summary.id)
+                }
+            }
+            .frame(minWidth: 380)
+
+            if let summary = selectedOpponent {
+                let allOppMatches = store.matches.filter { $0.opponentId == summary.id }
+                let filteredOppMatches = selectedOppDeckId == nil
+                    ? allOppMatches
+                    : allOppMatches.filter { $0.opponentDeckId == selectedOppDeckId }
+                let deckNameById = Dictionary(uniqueKeysWithValues: summary.decks.map { ($0.id, $0.deck.name) })
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(summary.opponent.displayName)
+                                    .font(.title2.bold())
+                                Text("Last seen \(summary.opponent.lastSeenAt.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            ManaPipsView(colors: summary.recentColors)
+                        }
+
+                        HStack(spacing: 10) {
+                            oppStatTile("Record", value: "\(summary.wins)W - \(summary.losses)L")
+                            oppStatTile("Win %", value: (summary.wins + summary.losses) > 0 ? FormatHelpers.percent(summary.winRate) : "—")
+                            oppStatTile("On Play", value: FormatHelpers.optionalPercent(summary.playWinRate))
+                            oppStatTile("On Draw", value: FormatHelpers.optionalPercent(summary.drawWinRate))
+                            oppStatTile("Decks", value: "\(summary.deckCount)")
+                        }
+
+                        Divider()
+
+                        HStack {
+                            Text("Opponent Decks (\(summary.decks.count))")
+                                .font(.headline)
+                            Spacer()
+                            if selectedOppDeckId != nil {
+                                Button("Show All Matches") {
+                                    selectedOppDeckId = nil
+                                }
+                                .font(.caption)
+                                .buttonStyle(.link)
+                            }
+                        }
+
+                        if summary.decks.isEmpty {
+                            Text("No opponent decks tracked yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(summary.decks) { deckSummary in
+                                    opponentDeckCard(deckSummary)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Tags (comma separated)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextField("e.g. Control, Aggro, Mythic", text: $tagsDraft)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Opponent Scouting Notes")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            TextEditor(text: $noteDraft)
+                                .font(.body)
+                                .frame(minHeight: 75)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.separator))
+                        }
+
+                        HStack {
+                            Spacer()
+                            Button("Save Opponent Info") {
+                                let tags = tagsDraft
+                                    .split(separator: ",")
+                                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                    .filter { !$0.isEmpty }
+                                Task {
+                                    await store.updateOpponentNotes(id: summary.id, notes: noteDraft, tags: tags)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+
+                        Divider()
+
+                        HStack {
+                            if let activeDeckId = selectedOppDeckId, let name = deckNameById[activeDeckId] {
+                                Text("Matches vs \(name) (\(filteredOppMatches.count))")
+                                    .font(.headline)
+                            } else {
+                                Text("Match History vs \(summary.opponent.displayName) (\(filteredOppMatches.count))")
+                                    .font(.headline)
+                            }
+                            Spacer()
+                        }
+
+                        ForEach(filteredOppMatches) { m in
+                            Button {
+                                selectedMatchForDetail = m
+                            } label: {
+                                HStack(spacing: 8) {
+                                    ResultBadge(result: m.result)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Your \(m.deckName)")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                        HStack(spacing: 6) {
+                                            if let oppDeckName = deckNameById[m.opponentDeckId] {
+                                                Text("vs \(oppDeckName)")
+                                            }
+                                            if let onPlay = m.onPlay {
+                                                Text("• \(onPlay ? "Play" : "Draw")")
+                                            }
+                                            Text("• \(m.format)")
+                                        }
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    ManaPipsView(colors: m.opponentColors)
+                                    Text(m.startedAt, style: .date)
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                if !summary.decks.isEmpty {
+                                    Menu("Assign to Opponent Deck") {
+                                        ForEach(summary.decks) { d in
+                                            Button(d.deck.name) {
+                                                Task { await store.assignMatch(m.id, toOpponentDeckId: d.id) }
+                                            }
+                                        }
+                                    }
+                                }
+                                Button("Split into New Opponent Deck") {
+                                    Task {
+                                        await store.createOpponentDeck(
+                                            opponentId: summary.id,
+                                            name: "",
+                                            format: m.format,
+                                            colors: m.opponentColors,
+                                            commanderCardIds: m.opponentCommanderCardIds,
+                                            seenCardIds: m.opponentSeenCardIds,
+                                            assignMatchId: m.id
+                                        )
+                                    }
+                                }
+                            }
+                            Divider()
+                        }
+                    }
+                    .padding(16)
+                }
+                .frame(minWidth: 340)
+                .onChange(of: summary.id, initial: true) { _, _ in
+                    noteDraft = summary.opponent.notes
+                    tagsDraft = summary.opponent.tags.joined(separator: ", ")
+                    selectedOppDeckId = nil
+                    editingDeckId = nil
+                }
+                .task(id: "\(summary.id)-\(summary.decks.map { "\($0.id):\($0.deck.commanderCardIds.count):\($0.deck.seenCardIds.count)" }.joined(separator: ","))") {
+                    var resolvedCmd: [String: [ResolvedSeenCard]] = [:]
+                    var resolved: [String: [ResolvedSeenCard]] = [:]
+                    for deckSummary in summary.decks {
+                        resolvedCmd[deckSummary.id] = await store.resolveCards(forCardIds: deckSummary.deck.commanderCardIds)
+                        resolved[deckSummary.id] = await store.resolveCards(forCardIds: deckSummary.deck.seenCardIds)
+                    }
+                    resolvedCommanders = resolvedCmd
+                    resolvedDeckCards = resolved
+                }
+                .sheet(item: $selectedMatchForDetail) { match in
+                    MatchDetailInspectorView(store: store, match: match) {
+                        selectedMatchForDetail = nil
+                    }
+                    .frame(minWidth: 440, minHeight: 500)
+                }
+            } else {
+                Text("Select an opponent to view their decks, scouting notes, and matchup history.")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func opponentDeckCard(_ deckSummary: OpponentDeckSummary) -> some View {
+        let isSelected = selectedOppDeckId == deckSummary.id
+        let isEditing = editingDeckId == deckSummary.id
+        let commanders = resolvedCommanders[deckSummary.id] ?? []
+        let cards = resolvedDeckCards[deckSummary.id] ?? []
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                ManaPipsView(colors: deckSummary.deck.colors)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(deckSummary.deck.name)
+                        .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 8) {
+                        Text("\(deckSummary.wins)W - \(deckSummary.losses)L (\(FormatHelpers.percent(deckSummary.winRate)))")
+                        if let playWR = deckSummary.playWinRate {
+                            Text("Play: \(FormatHelpers.percent(playWR))")
+                        }
+                        if let drawWR = deckSummary.drawWinRate {
+                            Text("Draw: \(FormatHelpers.percent(drawWR))")
+                        }
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+
+                Button {
+                    if isEditing {
+                        editingDeckId = nil
+                    } else {
+                        deckNameDraft = deckSummary.deck.name
+                        deckNotesDraft = deckSummary.deck.notes
+                        editingDeckId = deckSummary.id
+                    }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .help("Rename or add notes for this opponent deck")
+            }
+
+            if !commanders.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "crown.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                    Text("Commander: \(commanders.map(\.displayName).joined(separator: " & "))")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.primary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+
+            if isEditing {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("Deck name", text: $deckNameDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                    TextField("Deck notes (e.g. runs 4x Sunfall, sideboards Rest in Peace)", text: $deckNotesDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") {
+                            editingDeckId = nil
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                        Button("Save") {
+                            let id = deckSummary.id
+                            let name = deckNameDraft
+                            let notes = deckNotesDraft
+                            editingDeckId = nil
+                            Task {
+                                await store.updateOpponentDeck(id: id, name: name, notes: notes)
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.top, 4)
+            } else if !deckSummary.deck.notes.isEmpty {
+                Text(deckSummary.deck.notes)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if !cards.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(cards) { card in
+                            Text(card.displayName)
+                                .font(.caption2)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(.quaternary.opacity(0.6), in: Capsule())
+                        }
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(
+            isSelected ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isSelected ? Color.accentColor.opacity(0.5) : Color.clear, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onTapGesture {
+            selectedOppDeckId = isSelected ? nil : deckSummary.id
+        }
+    }
+
+    private func oppStatTile(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.subheadline.monospacedDigit().bold())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+// MARK: - Settings & Tools Tab
+
+private struct SettingsTabView: View {
+    @ObservedObject var store: TrackerStore
+
+    @State private var importMessage = ""
+
+    var body: some View {
+        Form {
+            Section("MTGA Player.log & Card Database") {
+                LabeledContent("Log Watcher Status") {
+                    Text(store.watcherStatus.label)
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Log Path") {
+                    HStack {
+                        Text(store.overlaySettings.customLogPath.isEmpty ? ArenaPaths.defaultPlayerLogURL.path : store.overlaySettings.customLogPath)
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Choose...") { chooseLogFile() }
+                        if !store.overlaySettings.customLogPath.isEmpty {
+                            Button("Default") { store.updateLogPath("") }
+                        }
+                    }
+                }
+
+                LabeledContent("Card Database Status") {
+                    Text(store.cardDBStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Toggle("Allow Scryfall API Fallback for Unknown grpIds", isOn: $store.overlaySettings.allowScryfallFallback)
+
+                HStack {
+                    Button("Reload MTGA Card Database") {
+                        Task { await store.reloadCardDatabase() }
+                    }
+                    Button("Choose Custom Raw_CardDatabase...") {
+                        chooseCardDBFile()
+                    }
+                }
+            }
+
+            Section("Testing & Import Tools") {
+                HStack(spacing: 12) {
+                    Button("Simulate Live Match") {
+                        Task { await store.simulateLiveMatch() }
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Load Sample Match History") {
+                        Task { await store.loadSampleHistory() }
+                    }
+
+                    Button("Import Player.log File...") {
+                        importExistingLogFile()
+                    }
+
+                    Button("Re-scan Current Player.log") {
+                        Task {
+                            do {
+                                try await store.rescanCurrentLog()
+                                importMessage = "Re-scanned current Player.log."
+                            } catch {
+                                importMessage = "Re-scan failed: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                }
+                if !importMessage.isEmpty {
+                    Text(importMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Tip: In MTG Arena, enable Options → Account → Detailed Logs (Plugin Support) so live matches, decks, and opponents write to Player.log.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding(8)
+    }
+
+    private func chooseLogFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "Select MTGA Player.log"
+        if panel.runModal() == .OK, let url = panel.url {
+            store.updateLogPath(url.path)
+        }
+    }
+
+    private func chooseCardDBFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "Select MTGA Raw_CardDatabase_*.mtga"
+        if panel.runModal() == .OK, let url = panel.url {
+            store.overlaySettings.customCardDBPath = url.path
+            Task { await store.reloadCardDatabase() }
+        }
+    }
+
+    private func importExistingLogFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.title = "Import MTGA Player.log"
+        if panel.runModal() == .OK, let url = panel.url {
+            Task {
+                do {
+                    try await store.importLogFile(at: url)
+                    importMessage = "Imported \(url.lastPathComponent)."
+                } catch {
+                    importMessage = "Import failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+}
