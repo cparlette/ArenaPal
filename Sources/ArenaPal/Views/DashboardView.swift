@@ -738,6 +738,7 @@ private struct DecksTabView: View {
     @State private var versionRemovedCards: [String: [ResolvedDiffCard]] = [:]
     @State private var inferredDeckColors: [ManaColor] = []
     @State private var previewedCardId: Int?
+    @State private var selectedMatchForDetail: MatchRecord?
 
     private var filteredDecks: [DeckSummary] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -939,27 +940,37 @@ private struct DecksTabView: View {
                         } else {
                             VStack(spacing: 6) {
                                 ForEach(deckMatches) { match in
-                                    HStack(spacing: 8) {
-                                        ResultBadge(result: match.result)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("vs \(match.opponentName)")
-                                                .font(.subheadline.weight(.medium))
-                                                .lineLimit(1)
-                                            HStack(spacing: 6) {
-                                                if let onPlay = match.onPlay {
-                                                    Text(onPlay ? "Play" : "Draw")
+                                    Button {
+                                        selectedMatchForDetail = match
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            ResultBadge(result: match.result)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text("vs \(match.opponentName)")
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                                HStack(spacing: 6) {
+                                                    if let onPlay = match.onPlay {
+                                                        Text(onPlay ? "Play" : "Draw")
+                                                    }
+                                                    Text("\(match.turnCount) turns")
+                                                    Text(FormatHelpers.duration(match.durationSeconds))
+                                                    Text(match.startedAt, style: .relative)
                                                 }
-                                                Text("\(match.turnCount) turns")
-                                                Text(FormatHelpers.duration(match.durationSeconds))
-                                                Text(match.startedAt, style: .relative)
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
                                             }
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                            Spacer()
+                                            ManaPipsView(colors: match.opponentColors)
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption2)
+                                                .foregroundStyle(.tertiary)
                                         }
-                                        Spacer()
-                                        ManaPipsView(colors: match.opponentColors)
+                                        .padding(.vertical, 4)
+                                        .contentShape(Rectangle())
                                     }
-                                    .padding(.vertical, 3)
+                                    .buttonStyle(.plain)
                                     Divider()
                                 }
                             }
@@ -970,6 +981,12 @@ private struct DecksTabView: View {
                 .frame(minWidth: 320)
                 .onChange(of: summary.id, initial: true) { _, _ in
                     selectedVersionId = nil
+                }
+                .sheet(item: $selectedMatchForDetail) { match in
+                    MatchDetailInspectorView(store: store, match: match) {
+                        selectedMatchForDetail = nil
+                    }
+                    .frame(minWidth: 440, minHeight: 500)
                 }
                 .task(id: "\(summary.id)-\(selectedVersionId ?? "latest")-\(store.decksById[summary.id]?.mainDeck.count ?? 0)-\(store.decksById[summary.id]?.commandZone.count ?? 0)-\((store.deckVersionsByDeckId[summary.id] ?? []).count)-\(store.cardDBStatus)") {
                     inferredDeckColors = []
