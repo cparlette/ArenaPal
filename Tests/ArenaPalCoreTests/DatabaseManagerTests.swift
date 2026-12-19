@@ -360,7 +360,11 @@ final class DatabaseManagerTests: XCTestCase {
 
         let stats = try await db.computeDashboardStats()
         XCTAssertEqual(stats.longestWinStreak, 3)
+        XCTAssertEqual(stats.longestWinStreakInfo.startDate, base)
+        XCTAssertEqual(stats.longestWinStreakInfo.endDate, base.addingTimeInterval(120))
         XCTAssertEqual(stats.longestLossStreak, 4)
+        XCTAssertEqual(stats.longestLossStreakInfo.startDate, base.addingTimeInterval(360))
+        XCTAssertEqual(stats.longestLossStreakInfo.endDate, base.addingTimeInterval(540))
         XCTAssertEqual(stats.currentStreak, -4)
     }
 }

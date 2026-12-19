@@ -176,12 +176,12 @@ private struct OverviewTabView: View {
                     kpiCard(
                         title: "Longest Win Streak",
                         value: stats.longestWinStreak > 0 ? "\(stats.longestWinStreak)W" : "—",
-                        subtitle: stats.currentStreak > 0 ? "Active win streak: \(stats.currentStreak)W" : "Best consecutive wins"
+                        subtitle: streakDateSubtitle(stats.longestWinStreakInfo, fallback: "Best consecutive wins")
                     )
                     kpiCard(
                         title: "Longest Loss Streak",
                         value: stats.longestLossStreak > 0 ? "\(stats.longestLossStreak)L" : "—",
-                        subtitle: stats.currentStreak < 0 ? "Active loss streak: \(abs(stats.currentStreak))L" : "Longest losing skid"
+                        subtitle: streakDateSubtitle(stats.longestLossStreakInfo, fallback: "Longest losing skid")
                     )
                 }
 
@@ -319,6 +319,17 @@ private struct OverviewTabView: View {
         if streak > 0 { return "Current streak: \(streak)W" }
         if streak < 0 { return "Current streak: \(abs(streak))L" }
         return "No active streak"
+    }
+
+    private func streakDateSubtitle(_ info: StreakInfo, fallback: String) -> String {
+        guard info.length > 0, let start = info.startDate else { return fallback }
+        let end = info.endDate ?? start
+        let startStr = start.formatted(date: .abbreviated, time: .omitted)
+        if Calendar.current.isDate(start, inSameDayAs: end) {
+            return startStr
+        }
+        let endStr = end.formatted(date: .abbreviated, time: .omitted)
+        return "\(startStr) – \(endStr)"
     }
 
     @ViewBuilder

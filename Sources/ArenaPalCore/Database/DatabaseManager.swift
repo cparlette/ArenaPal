@@ -1402,24 +1402,37 @@ public actor DatabaseManager {
             }
         }
 
-        // Longest win/loss streaks (chronological order)
-        var longestWinStreak = 0
-        var longestLossStreak = 0
+        // Longest win/loss streaks with dates (chronological order)
+        var bestWin = StreakInfo.empty
+        var bestLoss = StreakInfo.empty
         var runWin = 0
+        var runWinStart: Date?
         var runLoss = 0
+        var runLossStart: Date?
+
         for m in matches.reversed() {
             switch m.result {
             case .win:
+                if runWin == 0 { runWinStart = m.startedAt }
                 runWin += 1
                 runLoss = 0
-                if runWin > longestWinStreak { longestWinStreak = runWin }
+                runLossStart = nil
+                if runWin >= bestWin.length {
+                    bestWin = StreakInfo(length: runWin, startDate: runWinStart, endDate: m.startedAt)
+                }
             case .loss:
+                if runLoss == 0 { runLossStart = m.startedAt }
                 runLoss += 1
                 runWin = 0
-                if runLoss > longestLossStreak { longestLossStreak = runLoss }
+                runWinStart = nil
+                if runLoss >= bestLoss.length {
+                    bestLoss = StreakInfo(length: runLoss, startDate: runLossStart, endDate: m.startedAt)
+                }
             case .draw:
                 runWin = 0
+                runWinStart = nil
                 runLoss = 0
+                runLossStart = nil
             case .incomplete:
                 break
             }
@@ -1457,8 +1470,8 @@ public actor DatabaseManager {
             todayWins: todayWins,
             todayLosses: todayLosses,
             currentStreak: streak,
-            longestWinStreak: longestWinStreak,
-            longestLossStreak: longestLossStreak,
+            longestWinStreakInfo: bestWin,
+            longestLossStreakInfo: bestLoss,
             uniqueOpponents: opponentIds.count,
             formatBreakdowns: breakdowns,
             dailyStats: dailyStats
