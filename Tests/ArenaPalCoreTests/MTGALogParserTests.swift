@@ -106,4 +106,12 @@ final class MTGALogParserTests: XCTestCase {
         XCTAssertEqual(completed[0].opponentCommanderCardIds, [84001])
         XCTAssertEqual(completed[0].opponentSeenCardIds, [84001, 91612])
     }
+
+    func testDistinguishesBrawlStandardBrawlAndCompetitiveBrawl() {
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Historic_Brawl"), "Brawl")
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Standard_Brawl"), "Standard Brawl")
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Competitive_Brawl"), "Competitive Brawl")
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Metagame_Challenge"), "Competitive Brawl")
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Ranked"), "Competitive Brawl")
+    }
 }

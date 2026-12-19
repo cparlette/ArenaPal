@@ -891,7 +891,12 @@ public final class MTGALogParser {
         if lower.contains("trad") && lower.contains("draft") { return "Trad Draft" }
         if lower.contains("draft") { return "Draft" }
         if lower.contains("sealed") { return "Sealed" }
-        if lower.contains("brawl") { return lower.contains("standard") ? "Standard Brawl" : "Brawl" }
+        if lower.contains("brawl") {
+            if lower.contains("competitive") || lower.contains("comp") || lower.contains("ranked") || lower.contains("metagame") || lower.contains("challenge") || lower.contains("bo3") || lower.contains("trad") {
+                return "Competitive Brawl"
+            }
+            return lower.contains("standard") ? "Standard Brawl" : "Brawl"
+        }
         if lower.contains("timeless") { return "Timeless" }
         if lower.contains("historic") { return "Historic" }
         if lower.contains("explorer") { return "Explorer" }

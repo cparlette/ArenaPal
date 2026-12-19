@@ -181,6 +181,21 @@ public actor DatabaseManager {
         WHERE name IN ('', '0', '1') OR name LIKE 'Card #%';
         """
         try executeRaw(db: db, sql: cleanupCardsSQL)
+
+        // Reclassify previously recorded Competitive Brawl matches from generic Brawl
+        let competitiveBrawlSQL = """
+        UPDATE matches
+        SET format = 'Competitive Brawl'
+        WHERE format = 'Brawl'
+          AND (lower(event_id) LIKE '%competitive%'
+               OR lower(event_id) LIKE '%comp%'
+               OR lower(event_id) LIKE '%ranked%'
+               OR lower(event_id) LIKE '%metagame%'
+               OR lower(event_id) LIKE '%challenge%'
+               OR lower(event_id) LIKE '%bo3%'
+               OR lower(event_id) LIKE '%trad%');
+        """
+        try executeRaw(db: db, sql: competitiveBrawlSQL)
     }
 
     private static func executeRaw(db: OpaquePointer, sql: String) throws {
