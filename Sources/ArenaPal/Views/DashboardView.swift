@@ -1833,7 +1833,7 @@ private struct SettingsTabView: View {
                         .foregroundStyle(.secondary)
                 }
                 LabeledContent("Database Path") {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(store.database.databasePath)
                             .font(.caption.monospaced())
                             .lineLimit(1)
@@ -1842,6 +1842,7 @@ private struct SettingsTabView: View {
                             let url = URL(fileURLWithPath: store.database.databasePath)
                             NSWorkspace.shared.activateFileViewerSelecting([url])
                         }
+                        .fixedSize()
                     }
                 }
             }
@@ -1852,14 +1853,16 @@ private struct SettingsTabView: View {
                         .foregroundStyle(.secondary)
                 }
                 LabeledContent("Log Path") {
-                    HStack {
+                    HStack(spacing: 8) {
                         Text(store.overlaySettings.customLogPath.isEmpty ? ArenaPaths.defaultPlayerLogURL.path : store.overlaySettings.customLogPath)
                             .font(.caption.monospaced())
                             .lineLimit(1)
                             .truncationMode(.middle)
                         Button("Choose...") { chooseLogFile() }
+                            .fixedSize()
                         if !store.overlaySettings.customLogPath.isEmpty {
                             Button("Default") { store.updateLogPath("") }
+                                .fixedSize()
                         }
                     }
                 }
@@ -1872,30 +1875,36 @@ private struct SettingsTabView: View {
 
                 Toggle("Allow Scryfall API Fallback for Unknown grpIds", isOn: $store.overlaySettings.allowScryfallFallback)
 
-                HStack {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), alignment: .leading)], alignment: .leading, spacing: 10) {
                     Button("Reload MTGA Card Database") {
                         Task { await store.reloadCardDatabase() }
                     }
+                    .fixedSize()
+
                     Button("Choose Custom Raw_CardDatabase...") {
                         chooseCardDBFile()
                     }
+                    .fixedSize()
                 }
             }
 
             Section("Testing & Import Tools") {
-                HStack(spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), alignment: .leading)], alignment: .leading, spacing: 10) {
                     Button("Simulate Live Match") {
                         Task { await store.simulateLiveMatch() }
                     }
                     .buttonStyle(.borderedProminent)
+                    .fixedSize()
 
                     Button("Load Sample Match History") {
                         Task { await store.loadSampleHistory() }
                     }
+                    .fixedSize()
 
                     Button("Import Player.log File...") {
                         importExistingLogFile()
                     }
+                    .fixedSize()
 
                     Button("Re-scan Current Player.log") {
                         Task {
@@ -1907,6 +1916,7 @@ private struct SettingsTabView: View {
                             }
                         }
                     }
+                    .fixedSize()
                 }
                 if !importMessage.isEmpty {
                     Text(importMessage)
