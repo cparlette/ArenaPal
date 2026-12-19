@@ -32,7 +32,7 @@ private final class SQLiteHandleBox: @unchecked Sendable {
 public actor DatabaseManager {
     private let handleBox: SQLiteHandleBox
     private var db: OpaquePointer? { handleBox.pointer }
-    public let databasePath: String
+    public nonisolated let databasePath: String
 
     public init(databaseURL: URL? = ArenaPaths.defaultDatabaseURL) throws {
         if let url = databaseURL {
@@ -1303,6 +1303,20 @@ public actor DatabaseManager {
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
         return Int(sqlite3_column_int(stmt, 0))
+    }
+
+    public func databaseFileSizeBytes() -> Int64 {
+        guard databasePath != ":memory:" else { return 0 }
+        let fm = FileManager.default
+        let paths = [databasePath, databasePath + "-wal", databasePath + "-shm"]
+        var total: Int64 = 0
+        for path in paths {
+            if let attrs = try? fm.attributesOfItem(atPath: path),
+               let size = attrs[.size] as? NSNumber {
+                total += size.int64Value
+            }
+        }
+        return total
     }
 
     private func readCardRow(_ stmt: OpaquePointer) -> CardInfo {

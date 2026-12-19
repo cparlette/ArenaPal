@@ -55,6 +55,7 @@ public final class TrackerStore: ObservableObject {
     @Published public private(set) var deckSummaries: [DeckSummary] = []
     @Published public private(set) var opponents: [OpponentSummary] = []
     @Published public private(set) var localPlayerName: String = ""
+    @Published public private(set) var databaseSizeText: String = "—"
     @Published public var isMTGAFrontmostOrRunning: Bool = false
 
     @Published public var overlaySettings: OverlaySettings {
@@ -139,6 +140,8 @@ public final class TrackerStore: ObservableObject {
             deckVersionsByDeckId = (try? await database.fetchAllDeckVersions()) ?? [:]
             deckSummaries = try await database.computeDeckSummaries()
             opponents = try await database.fetchOpponentSummaries()
+            let sizeBytes = await database.databaseFileSizeBytes()
+            databaseSizeText = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
         } catch {
             // Keep prior state on transient read errors
         }

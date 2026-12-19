@@ -1826,6 +1826,26 @@ private struct SettingsTabView: View {
 
     var body: some View {
         Form {
+            Section("Local Database") {
+                LabeledContent("Database Size") {
+                    Text(store.databaseSizeText)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("Database Path") {
+                    HStack {
+                        Text(store.database.databasePath)
+                            .font(.caption.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Reveal") {
+                            let url = URL(fileURLWithPath: store.database.databasePath)
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                }
+            }
+
             Section("MTGA Player.log & Card Database") {
                 LabeledContent("Log Watcher Status") {
                     Text(store.watcherStatus.label)
