@@ -26,6 +26,8 @@ enum DashboardTab: String, CaseIterable, Identifiable {
 
 struct DashboardView: View {
     @ObservedObject var store: TrackerStore
+    var isNewerBuildAvailable: Bool = false
+    var onRelaunchApp: (() -> Void)? = nil
 
     @State private var selectedTab: DashboardTab = .overview
 
@@ -37,25 +39,56 @@ struct DashboardView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 205)
         } detail: {
-            Group {
-                switch selectedTab {
-                case .overview:
-                    OverviewTabView(store: store)
-                case .matches:
-                    MatchesTabView(store: store)
-                case .decks:
-                    DecksTabView(store: store)
-                case .opponents:
-                    OpponentsTabView(store: store)
-                case .settings:
-                    SettingsTabView(store: store)
+            VStack(spacing: 0) {
+                if isNewerBuildAvailable, let onRelaunchApp {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundStyle(.green)
+                        Text("A newer version of ArenaPal is installed on disk.")
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Button("Relaunch to Update") {
+                            onRelaunchApp()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.green.opacity(0.14))
+                    Divider()
                 }
+
+                Group {
+                    switch selectedTab {
+                    case .overview:
+                        OverviewTabView(store: store)
+                    case .matches:
+                        MatchesTabView(store: store)
+                    case .decks:
+                        DecksTabView(store: store)
+                    case .opponents:
+                        OpponentsTabView(store: store)
+                    case .settings:
+                        SettingsTabView(store: store)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 900, minHeight: 600)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if isNewerBuildAvailable, let onRelaunchApp {
+                    Button {
+                        onRelaunchApp()
+                    } label: {
+                        Label("Relaunch to Update", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                    }
+                    .tint(.green)
+                    .help("A newer build of ArenaPal is available. Click to relaunch.")
+                }
+
                 Button {
                     Task { await store.refreshAll() }
                 } label: {
