@@ -176,12 +176,12 @@ private struct OverviewTabView: View {
                     kpiCard(
                         title: "Longest Win Streak",
                         value: stats.longestWinStreak > 0 ? "\(stats.longestWinStreak)W" : "—",
-                        subtitle: streakDateSubtitle(stats.longestWinStreakInfo, fallback: "Best consecutive wins")
+                        subtitle: FormatHelpers.streakDateSubtitle(stats.longestWinStreakInfo, fallback: "Best consecutive wins")
                     )
                     kpiCard(
                         title: "Longest Loss Streak",
                         value: stats.longestLossStreak > 0 ? "\(stats.longestLossStreak)L" : "—",
-                        subtitle: streakDateSubtitle(stats.longestLossStreakInfo, fallback: "Longest losing skid")
+                        subtitle: FormatHelpers.streakDateSubtitle(stats.longestLossStreakInfo, fallback: "Longest losing skid")
                     )
                 }
 
@@ -319,17 +319,6 @@ private struct OverviewTabView: View {
         if streak > 0 { return "Current streak: \(streak)W" }
         if streak < 0 { return "Current streak: \(abs(streak))L" }
         return "No active streak"
-    }
-
-    private func streakDateSubtitle(_ info: StreakInfo, fallback: String) -> String {
-        guard info.length > 0, let start = info.startDate else { return fallback }
-        let end = info.endDate ?? start
-        let startStr = start.formatted(date: .abbreviated, time: .omitted)
-        if Calendar.current.isDate(start, inSameDayAs: end) {
-            return startStr
-        }
-        let endStr = end.formatted(date: .abbreviated, time: .omitted)
-        return "\(startStr) – \(endStr)"
     }
 
     @ViewBuilder
@@ -815,6 +804,12 @@ private struct DecksTabView: View {
                             Text(FormatHelpers.optionalPercent(deck.drawWinRate))
                                 .monospacedDigit()
                         }
+                        TableColumn("Best / Worst") { deck in
+                            let w = deck.longestWinStreakInfo.length > 0 ? "\(deck.longestWinStreakInfo.length)W" : "—"
+                            let l = deck.longestLossStreakInfo.length > 0 ? "\(deck.longestLossStreakInfo.length)L" : "—"
+                            Text("\(w) / \(l)")
+                                .monospacedDigit()
+                        }
                     }
                 }
             }
@@ -845,6 +840,19 @@ private struct DecksTabView: View {
                             deckStatTile("Win %", value: summary.totalDecided > 0 ? FormatHelpers.percent(summary.winRate) : "—")
                             deckStatTile("On Play", value: FormatHelpers.optionalPercent(summary.playWinRate))
                             deckStatTile("On Draw", value: FormatHelpers.optionalPercent(summary.drawWinRate))
+                        }
+
+                        HStack(spacing: 10) {
+                            deckStatTile(
+                                "Longest Win Streak",
+                                value: summary.longestWinStreakInfo.length > 0 ? "\(summary.longestWinStreakInfo.length)W" : "—",
+                                subtitle: FormatHelpers.streakDateSubtitle(summary.longestWinStreakInfo, fallback: "No wins yet")
+                            )
+                            deckStatTile(
+                                "Longest Loss Streak",
+                                value: summary.longestLossStreakInfo.length > 0 ? "\(summary.longestLossStreakInfo.length)L" : "—",
+                                subtitle: FormatHelpers.streakDateSubtitle(summary.longestLossStreakInfo, fallback: "No losses yet")
+                            )
                         }
 
                         Divider()
@@ -1029,13 +1037,19 @@ private struct DecksTabView: View {
         }
     }
 
-    private func deckStatTile(_ title: String, value: String) -> some View {
+    private func deckStatTile(_ title: String, value: String, subtitle: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.subheadline.monospacedDigit().bold())
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)

@@ -342,7 +342,7 @@ final class DatabaseManagerTests: XCTestCase {
 
     func testLongestWinAndLossStreaks() async throws {
         let db = try DatabaseManager(databaseURL: nil)
-        let base = Date().addingTimeInterval(-3600)
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
         // Sequence in chronological order: W, W, W, L, L, W, L, L, L, L
         let outcomes: [MatchResult] = [.win, .win, .win, .loss, .loss, .win, .loss, .loss, .loss, .loss]
         for (idx, result) in outcomes.enumerated() {
@@ -366,5 +366,48 @@ final class DatabaseManagerTests: XCTestCase {
         XCTAssertEqual(stats.longestLossStreakInfo.startDate, base.addingTimeInterval(360))
         XCTAssertEqual(stats.longestLossStreakInfo.endDate, base.addingTimeInterval(540))
         XCTAssertEqual(stats.currentStreak, -4)
+    }
+
+    func testPerDeckLongestWinAndLossStreaks() async throws {
+        let db = try DatabaseManager(databaseURL: nil)
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        // Deck A: W, W, L, L, L -> best win 2, worst loss 3
+        let deckAOutcomes: [MatchResult] = [.win, .win, .loss, .loss, .loss]
+        for (idx, result) in deckAOutcomes.enumerated() {
+            try await db.upsertMatch(MatchRecord(
+                id: "da-\(idx)",
+                format: "Standard",
+                deckId: "deck-a",
+                deckName: "Deck A",
+                opponentId: "o1",
+                opponentName: "Opp",
+                result: result,
+                startedAt: base.addingTimeInterval(Double(idx * 60))
+            ))
+        }
+        // Deck B: L, W, W, W, W -> best win 4, worst loss 1
+        let deckBOutcomes: [MatchResult] = [.loss, .win, .win, .win, .win]
+        for (idx, result) in deckBOutcomes.enumerated() {
+            try await db.upsertMatch(MatchRecord(
+                id: "db-\(idx)",
+                format: "Standard",
+                deckId: "deck-b",
+                deckName: "Deck B",
+                opponentId: "o1",
+                opponentName: "Opp",
+                result: result,
+                startedAt: base.addingTimeInterval(Double((idx + 10) * 60))
+            ))
+        }
+
+        let decks = try await db.computeDeckSummaries()
+        let deckA = decks.first { $0.id == "deck-a" }
+        let deckB = decks.first { $0.id == "deck-b" }
+        XCTAssertEqual(deckA?.longestWinStreakInfo.length, 2)
+        XCTAssertEqual(deckA?.longestWinStreakInfo.startDate, base)
+        XCTAssertEqual(deckA?.longestLossStreakInfo.length, 3)
+        XCTAssertEqual(deckA?.longestLossStreakInfo.startDate, base.addingTimeInterval(120))
+        XCTAssertEqual(deckB?.longestWinStreakInfo.length, 4)
+        XCTAssertEqual(deckB?.longestLossStreakInfo.length, 1)
     }
 }

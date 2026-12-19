@@ -1494,6 +1494,12 @@ public actor DatabaseManager {
             var playLosses = 0
             var drawWins = 0
             var drawLosses = 0
+            var runWin = 0
+            var runWinStart: Date?
+            var bestWin = StreakInfo.empty
+            var runLoss = 0
+            var runLossStart: Date?
+            var bestLoss = StreakInfo.empty
             var lastPlayed: Date?
         }
 
@@ -1502,7 +1508,8 @@ public actor DatabaseManager {
             map[d.id] = Accum(id: d.id, name: d.name, format: d.format, colors: d.colors)
         }
 
-        for m in matches {
+        // Process chronologically so streaks and streak dates are accurate
+        for m in matches.reversed() {
             let key = m.deckId.isEmpty ? "name:\(m.deckName)" : m.deckId
             let deckRecord = deckMap[m.deckId]
             var acc = map[key] ?? Accum(
@@ -1519,15 +1526,34 @@ public actor DatabaseManager {
             switch m.result {
             case .win:
                 acc.wins += 1
+                if acc.runWin == 0 { acc.runWinStart = m.startedAt }
+                acc.runWin += 1
+                acc.runLoss = 0
+                acc.runLossStart = nil
+                if acc.runWin >= acc.bestWin.length {
+                    acc.bestWin = StreakInfo(length: acc.runWin, startDate: acc.runWinStart, endDate: m.startedAt)
+                }
                 if let onPlay = m.onPlay {
                     if onPlay { acc.playWins += 1 } else { acc.drawWins += 1 }
                 }
             case .loss:
                 acc.losses += 1
+                if acc.runLoss == 0 { acc.runLossStart = m.startedAt }
+                acc.runLoss += 1
+                acc.runWin = 0
+                acc.runWinStart = nil
+                if acc.runLoss >= acc.bestLoss.length {
+                    acc.bestLoss = StreakInfo(length: acc.runLoss, startDate: acc.runLossStart, endDate: m.startedAt)
+                }
                 if let onPlay = m.onPlay {
                     if onPlay { acc.playLosses += 1 } else { acc.drawLosses += 1 }
                 }
-            case .draw, .incomplete:
+            case .draw:
+                acc.runWin = 0
+                acc.runWinStart = nil
+                acc.runLoss = 0
+                acc.runLossStart = nil
+            case .incomplete:
                 break
             }
             map[key] = acc
@@ -1546,6 +1572,8 @@ public actor DatabaseManager {
                     playLosses: $0.playLosses,
                     drawWins: $0.drawWins,
                     drawLosses: $0.drawLosses,
+                    longestWinStreakInfo: $0.bestWin,
+                    longestLossStreakInfo: $0.bestLoss,
                     lastPlayedAt: $0.lastPlayed
                 )
             }

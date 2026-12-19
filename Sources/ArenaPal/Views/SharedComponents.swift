@@ -81,4 +81,15 @@ enum FormatHelpers {
         let secs = total % 60
         return String(format: "%d:%02d", mins, secs)
     }
+
+    static func streakDateSubtitle(_ info: StreakInfo, fallback: String) -> String {
+        guard info.length > 0, let start = info.startDate else { return fallback }
+        let end = info.endDate ?? start
+        let startStr = start.formatted(date: .abbreviated, time: .omitted)
+        if Calendar.current.isDate(start, inSameDayAs: end) {
+            return startStr
+        }
+        let endStr = end.formatted(date: .abbreviated, time: .omitted)
+        return "\(startStr) – \(endStr)"
+    }
 }

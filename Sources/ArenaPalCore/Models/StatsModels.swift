@@ -128,6 +128,8 @@ public struct DeckSummary: Identifiable, Equatable, Sendable {
     public let playLosses: Int
     public let drawWins: Int
     public let drawLosses: Int
+    public let longestWinStreakInfo: StreakInfo
+    public let longestLossStreakInfo: StreakInfo
     public let lastPlayedAt: Date?
 
     public var totalDecided: Int { wins + losses }
@@ -160,6 +162,8 @@ public struct DeckSummary: Identifiable, Equatable, Sendable {
         playLosses: Int,
         drawWins: Int,
         drawLosses: Int,
+        longestWinStreakInfo: StreakInfo = .empty,
+        longestLossStreakInfo: StreakInfo = .empty,
         lastPlayedAt: Date?
     ) {
         self.id = id
@@ -172,6 +176,8 @@ public struct DeckSummary: Identifiable, Equatable, Sendable {
         self.playLosses = playLosses
         self.drawWins = drawWins
         self.drawLosses = drawLosses
+        self.longestWinStreakInfo = longestWinStreakInfo
+        self.longestLossStreakInfo = longestLossStreakInfo
         self.lastPlayedAt = lastPlayedAt
     }
 }
