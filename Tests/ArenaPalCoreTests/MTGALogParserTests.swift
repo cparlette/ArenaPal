@@ -114,4 +114,27 @@ final class MTGALogParserTests: XCTestCase {
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Metagame_Challenge"), "Competitive Brawl")
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Ranked"), "Competitive Brawl")
     }
+
+    func testTracksPerTurnEventsAndLifeChanges() {
+        let parser = MTGALogParser()
+        let logChunk = """
+        [UnityCrossThreadLogger]{"authenticateResponse":{"clientId":"user-me","screenName":"Hero#1111"}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_Playing","gameRoomConfig":{"matchId":"turn-match-1","eventId":"Ladder","reservedPlayers":[{"userId":"user-me","playerName":"Hero#1111","systemSeatId":1,"teamId":1,"eventId":"Ladder"},{"userId":"user-opp","playerName":"Villain#2222","systemSeatId":2,"teamId":2,"eventId":"Ladder"}]}}}}
+        [UnityCrossThreadLogger]{"greToClientEvent":{"greToClientMessages":[{"type":"GREMessageType_GameStateMessage","systemSeatIds":[1],"gameStateMessage":{"turnInfo":{"turnNumber":1,"activePlayer":1},"zones":[{"zoneId":10,"type":"ZoneType_Hand","ownerSeatId":1},{"zoneId":11,"type":"ZoneType_Battlefield","ownerSeatId":1},{"zoneId":12,"type":"ZoneType_Stack","ownerSeatId":1},{"zoneId":20,"type":"ZoneType_Hand","ownerSeatId":2},{"zoneId":21,"type":"ZoneType_Battlefield","ownerSeatId":2}],"gameObjects":[{"instanceId":101,"grpId":91522,"ownerSeatId":1,"zoneId":10,"visibility":"Public"},{"instanceId":102,"grpId":91522,"ownerSeatId":1,"zoneId":12,"visibility":"Public"}]}},{"type":"GREMessageType_GameStateMessage","systemSeatIds":[1],"gameStateMessage":{"turnInfo":{"turnNumber":1,"activePlayer":1},"players":[{"systemSeatNumber":1,"lifeTotal":20},{"systemSeatNumber":2,"lifeTotal":19}],"gameObjects":[{"instanceId":101,"grpId":91522,"ownerSeatId":1,"zoneId":11,"visibility":"Public","attackState":"AttackState_Attacking"}]}},{"type":"GREMessageType_GameStateMessage","systemSeatIds":[1],"gameStateMessage":{"turnInfo":{"turnNumber":2,"activePlayer":2},"gameObjects":[{"instanceId":201,"grpId":91612,"ownerSeatId":2,"zoneId":21,"visibility":"Public"}]}}]}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_MatchCompleted","gameRoomConfig":{"matchId":"turn-match-1"},"finalMatchResult":{"matchId":"turn-match-1","winningTeamId":1,"resultList":[{"scope":"MatchScope_Match","winningTeamId":1}]}}}}
+        """
+
+        let events = parser.feed(text: logChunk)
+        let completed = events.compactMap { event -> MatchRecord? in
+            if case .matchCompleted(let match) = event { return match }
+            return nil
+        }
+        XCTAssertEqual(completed.count, 1)
+        let turnEvents = completed[0].turnEvents
+        XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 1 && $0.kind == .cast && $0.grpId == 91522 && $0.actorSeatId == 1 }))
+        XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 1 && $0.kind == .played && $0.grpId == 91522 && $0.actorSeatId == 1 }))
+        XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 1 && $0.kind == .attacked && $0.grpId == 91522 && $0.actorSeatId == 1 }))
+        XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 1 && $0.kind == .lifeChange && $0.detail == "20 → 19" && $0.actorSeatId == 2 }))
+        XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 2 && $0.kind == .played && $0.grpId == 91612 && $0.actorSeatId == 2 && $0.activePlayerSeatId == 2 }))
+    }
 }

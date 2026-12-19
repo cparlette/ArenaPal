@@ -603,6 +603,7 @@ private struct MatchDetailInspectorView: View {
 
     @State private var resolvedCommanders: [ResolvedSeenCard] = []
     @State private var resolvedCards: [ResolvedSeenCard] = []
+    @State private var resolvedTurnCardMap: [Int: CardInfo] = [:]
     @State private var noteDraft = ""
 
     var body: some View {
@@ -700,6 +701,10 @@ private struct MatchDetailInspectorView: View {
 
                 Divider()
 
+                turnTimelineSection
+
+                Divider()
+
                 Text("Match Notes")
                     .font(.headline)
                 TextEditor(text: $noteDraft)
@@ -720,6 +725,82 @@ private struct MatchDetailInspectorView: View {
             noteDraft = match.notes
             resolvedCommanders = await store.resolveCards(forCardIds: match.opponentCommanderCardIds)
             resolvedCards = await store.resolveCardsForMatch(match)
+            let turnGrpIds = Array(Set(match.turnEvents.compactMap(\.grpId)))
+            let resolvedTurnCards = await store.resolveCards(forCardIds: turnGrpIds)
+            var map: [Int: CardInfo] = [:]
+            for item in resolvedTurnCards {
+                if let info = item.cardInfo {
+                    map[item.grpId] = info
+                }
+            }
+            resolvedTurnCardMap = map
+        }
+    }
+
+    @ViewBuilder
+    private var turnTimelineSection: some View {
+        let groupedTurns = Dictionary(grouping: match.turnEvents, by: \.turnNumber)
+        let sortedTurnNumbers = groupedTurns.keys.sorted()
+
+        Text("Turn-by-Turn Log (\(sortedTurnNumbers.count) turns)")
+            .font(.headline)
+
+        if match.turnEvents.isEmpty {
+            Text("No turn-by-turn events logged for this match.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(sortedTurnNumbers, id: \.self) { turn in
+                    let events = groupedTurns[turn] ?? []
+                    let activeSeat = events.first?.activePlayerSeatId ?? match.playerSeatId
+                    let isYourTurn = activeSeat == match.playerSeatId
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("Turn \(turn)")
+                                .font(.caption.monospacedDigit().bold())
+                            Text(isYourTurn ? "Your Turn" : "Opponent's Turn")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isYourTurn ? .green : .orange)
+                        }
+
+                        ForEach(events) { event in
+                            let isYou = event.actorSeatId == match.playerSeatId
+                            HStack(spacing: 6) {
+                                Text(isYou ? "You" : "Opp")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .foregroundStyle(isYou ? .green : .orange)
+                                    .background((isYou ? Color.green : Color.orange).opacity(0.15), in: Capsule())
+
+                                Text(event.kind.verb)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+
+                                if let grpId = event.grpId {
+                                    Text(resolvedTurnCardMap[grpId]?.name ?? "Card #\(grpId)")
+                                        .font(.caption.weight(.medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if let mana = resolvedTurnCardMap[grpId]?.manaCost, !mana.isEmpty {
+                                        Text(mana)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                } else if !event.detail.isEmpty {
+                                    Text(event.detail)
+                                        .font(.caption.monospacedDigit().weight(.medium))
+                                }
+                            }
+                        }
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            }
         }
     }
 }

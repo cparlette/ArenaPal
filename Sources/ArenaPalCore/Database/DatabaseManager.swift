@@ -102,6 +102,7 @@ public actor DatabaseManager {
                 ended_at REAL,
                 opponent_colors_json TEXT NOT NULL DEFAULT '[]',
                 opponent_seen_cards_json TEXT NOT NULL DEFAULT '[]',
+                turn_events_json TEXT NOT NULL DEFAULT '[]',
                 notes TEXT NOT NULL DEFAULT ''
             );
             """,
@@ -163,6 +164,7 @@ public actor DatabaseManager {
         try ensureColumnExists(db: db, table: "decks", column: "command_zone_json", definition: "TEXT NOT NULL DEFAULT '[]'")
         try ensureColumnExists(db: db, table: "matches", column: "opponent_deck_id", definition: "TEXT NOT NULL DEFAULT ''")
         try ensureColumnExists(db: db, table: "matches", column: "opponent_commander_cards_json", definition: "TEXT NOT NULL DEFAULT '[]'")
+        try ensureColumnExists(db: db, table: "matches", column: "turn_events_json", definition: "TEXT NOT NULL DEFAULT '[]'")
         try ensureColumnExists(db: db, table: "opponent_decks", column: "commander_cards_json", definition: "TEXT NOT NULL DEFAULT '[]'")
         try ensureColumnExists(db: db, table: "cards_cache", column: "rules_text", definition: "TEXT NOT NULL DEFAULT ''")
         try ensureColumnExists(db: db, table: "cards_cache", column: "image_url", definition: "TEXT NOT NULL DEFAULT ''")
@@ -1034,9 +1036,9 @@ public actor DatabaseManager {
             id, event_id, format, deck_id, deck_name, opponent_id, opponent_name, opponent_deck_id,
             player_seat_id, on_play, result, winning_team_id, games_won, games_lost,
             turn_count, duration_seconds, started_at, ended_at,
-            opponent_colors_json, opponent_commander_cards_json, opponent_seen_cards_json, notes
+            opponent_colors_json, opponent_commander_cards_json, opponent_seen_cards_json, turn_events_json, notes
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             event_id = excluded.event_id,
             format = excluded.format,
@@ -1062,6 +1064,7 @@ public actor DatabaseManager {
             opponent_colors_json = excluded.opponent_colors_json,
             opponent_commander_cards_json = CASE WHEN excluded.opponent_commander_cards_json != '[]' THEN excluded.opponent_commander_cards_json ELSE matches.opponent_commander_cards_json END,
             opponent_seen_cards_json = excluded.opponent_seen_cards_json,
+            turn_events_json = CASE WHEN excluded.turn_events_json != '[]' THEN excluded.turn_events_json ELSE matches.turn_events_json END,
             notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE matches.notes END;
         """
         let stmt = try prepare(sql)
@@ -1100,7 +1103,8 @@ public actor DatabaseManager {
         bindText(stmt, index: 19, value: encodeJSON(match.opponentColors, fallback: "[]"))
         bindText(stmt, index: 20, value: encodeJSON(match.opponentCommanderCardIds, fallback: "[]"))
         bindText(stmt, index: 21, value: encodeJSON(match.opponentSeenCardIds, fallback: "[]"))
-        bindText(stmt, index: 22, value: match.notes)
+        bindText(stmt, index: 22, value: encodeJSON(match.turnEvents, fallback: "[]"))
+        bindText(stmt, index: 23, value: match.notes)
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw DatabaseError.stepFailed(lastErrorMessage())
@@ -1162,7 +1166,7 @@ public actor DatabaseManager {
         SELECT id, event_id, format, deck_id, deck_name, opponent_id, opponent_name, opponent_deck_id,
                player_seat_id, on_play, result, winning_team_id, games_won, games_lost,
                turn_count, duration_seconds, started_at, ended_at,
-               opponent_colors_json, opponent_commander_cards_json, opponent_seen_cards_json, notes
+               opponent_colors_json, opponent_commander_cards_json, opponent_seen_cards_json, turn_events_json, notes
         FROM matches
         \(whereSQL)
         ORDER BY started_at DESC
@@ -1206,7 +1210,8 @@ public actor DatabaseManager {
         let oppColors: [ManaColor] = decodeJSON(columnText(stmt, 18), fallback: [])
         let oppCommanders: [Int] = decodeJSON(columnText(stmt, 19), fallback: [])
         let oppCards: [Int] = decodeJSON(columnText(stmt, 20), fallback: [])
-        let notes = columnText(stmt, 21)
+        let turnEvents: [TurnEvent] = decodeJSON(columnText(stmt, 21), fallback: [])
+        let notes = columnText(stmt, 22)
 
         return MatchRecord(
             id: id,
@@ -1230,6 +1235,7 @@ public actor DatabaseManager {
             opponentColors: oppColors,
             opponentCommanderCardIds: oppCommanders,
             opponentSeenCardIds: oppCards,
+            turnEvents: turnEvents,
             notes: notes
         )
     }

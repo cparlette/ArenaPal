@@ -92,6 +92,10 @@ public final class MTGALogParser {
     private var opponentInstanceGrpIds: [Int: Int] = [:]
     private var commandZoneIds: Set<Int> = []
     private var opponentCommandInstanceIds: Set<Int> = []
+    private var zoneTypeById: [Int: String] = [:]
+    private var lastZoneByInstanceId: [Int: Int] = [:]
+    private var recordedTurnEventKeys: Set<String> = []
+    private var currentActivePlayerSeatId: Int = 0
     private var recordedCompletedMatchIds: Set<String> = []
 
     public init() {}
@@ -103,6 +107,10 @@ public final class MTGALogParser {
         opponentInstanceGrpIds.removeAll()
         commandZoneIds.removeAll()
         opponentCommandInstanceIds.removeAll()
+        zoneTypeById.removeAll()
+        lastZoneByInstanceId.removeAll()
+        recordedTurnEventKeys.removeAll()
+        currentActivePlayerSeatId = 0
     }
 
     public func feed(text: String) -> [LogEventOutput] {
@@ -299,6 +307,10 @@ public final class MTGALogParser {
                 opponentInstanceGrpIds.removeAll()
                 commandZoneIds.removeAll()
                 opponentCommandInstanceIds.removeAll()
+                zoneTypeById.removeAll()
+                lastZoneByInstanceId.removeAll()
+                recordedTurnEventKeys.removeAll()
+                currentActivePlayerSeatId = 0
 
                 activeMatch = ActiveMatchState(
                     matchId: matchId,
@@ -440,6 +452,7 @@ public final class MTGALogParser {
             opponentColors: matchState.opponentColors,
             opponentCommanderCardIds: matchState.opponentCommanderCardIds,
             opponentSeenCardIds: seenIds,
+            turnEvents: matchState.turnEvents,
             notes: ""
         )
     }
@@ -543,6 +556,9 @@ public final class MTGALogParser {
         var changed = false
 
         if let turnInfo = gsm["turnInfo"] as? [String: Any] {
+            if let activePlayer = turnInfo["activePlayer"] as? Int, activePlayer > 0 {
+                currentActivePlayerSeatId = activePlayer
+            }
             if let turnNumber = turnInfo["turnNumber"] as? Int, turnNumber > 0 {
                 if current.turnNumber != turnNumber {
                     current.turnNumber = turnNumber
@@ -555,15 +571,33 @@ public final class MTGALogParser {
             }
         }
 
+        let activeSeat = currentActivePlayerSeatId > 0 ? currentActivePlayerSeatId : current.localSeatId
+
         if let players = gsm["players"] as? [[String: Any]] {
             for p in players {
                 guard let seat = (p["systemSeatNumber"] as? Int) ?? (p["controllerSeatId"] as? Int),
                       let life = p["lifeTotal"] as? Int else { continue }
                 if seat == current.localSeatId && current.localLife != life {
+                    let prev = current.localLife
                     current.localLife = life
+                    current.turnEvents.append(TurnEvent(
+                        turnNumber: current.turnNumber,
+                        activePlayerSeatId: activeSeat,
+                        actorSeatId: seat,
+                        kind: .lifeChange,
+                        detail: "\(prev) → \(life)"
+                    ))
                     changed = true
                 } else if seat == current.opponentSeatId && current.opponentLife != life {
+                    let prev = current.opponentLife
                     current.opponentLife = life
+                    current.turnEvents.append(TurnEvent(
+                        turnNumber: current.turnNumber,
+                        activePlayerSeatId: activeSeat,
+                        actorSeatId: seat,
+                        kind: .lifeChange,
+                        detail: "\(prev) → \(life)"
+                    ))
                     changed = true
                 }
             }
@@ -572,6 +606,9 @@ public final class MTGALogParser {
         if let zones = gsm["zones"] as? [[String: Any]] {
             for zone in zones {
                 let zoneType = (zone["type"] as? String) ?? ""
+                if let zoneId = zone["zoneId"] as? Int, !zoneType.isEmpty {
+                    zoneTypeById[zoneId] = zoneType
+                }
                 if zoneType == "ZoneType_Command" || zoneType.localizedCaseInsensitiveContains("Command") {
                     if let zoneId = zone["zoneId"] as? Int {
                         commandZoneIds.insert(zoneId)
@@ -590,15 +627,54 @@ public final class MTGALogParser {
                 guard let instanceId = obj["instanceId"] as? Int,
                       let grpId = obj["grpId"] as? Int,
                       grpId > 0 else { continue }
-                let ownerSeat = (obj["ownerSeatId"] as? Int) ?? (obj["controllerSeatId"] as? Int)
-                guard ownerSeat == current.opponentSeatId else { continue }
-
-                if let visibility = obj["visibility"] as? String,
-                   visibility.localizedCaseInsensitiveContains("private") || visibility.localizedCaseInsensitiveContains("hidden") {
-                    continue
+                let ownerSeat = (obj["ownerSeatId"] as? Int) ?? (obj["controllerSeatId"] as? Int) ?? 0
+                let zoneId = obj["zoneId"] as? Int
+                let prevZoneId = lastZoneByInstanceId[instanceId]
+                if let zoneId {
+                    lastZoneByInstanceId[instanceId] = zoneId
                 }
 
-                let zoneId = obj["zoneId"] as? Int
+                let visibility = (obj["visibility"] as? String) ?? ""
+                let isHidden = visibility.localizedCaseInsensitiveContains("private") || visibility.localizedCaseInsensitiveContains("hidden")
+
+                // Record turn events for visible cards/permanents (skip triggered/activated ability objects)
+                let objType = (obj["type"] as? String) ?? ""
+                let isAbilityObject = objType == "GameObjectType_Ability"
+                if !isHidden && !isAbilityObject && ownerSeat > 0 {
+                    let prevZoneType = prevZoneId.flatMap { zoneTypeById[$0] } ?? ""
+                    let newZoneType = zoneId.flatMap { zoneTypeById[$0] } ?? ""
+
+                    func appendCardEvent(_ kind: TurnEventKind) {
+                        let key = "\(current.turnNumber):\(instanceId):\(kind.rawValue)"
+                        guard !recordedTurnEventKeys.contains(key) else { return }
+                        recordedTurnEventKeys.insert(key)
+                        current.turnEvents.append(TurnEvent(
+                            turnNumber: current.turnNumber,
+                            activePlayerSeatId: activeSeat,
+                            actorSeatId: ownerSeat,
+                            kind: kind,
+                            grpId: grpId
+                        ))
+                        changed = true
+                    }
+
+                    if newZoneType == "ZoneType_Stack" && prevZoneType != "ZoneType_Stack" {
+                        appendCardEvent(.cast)
+                    } else if newZoneType == "ZoneType_Battlefield" && prevZoneType != "ZoneType_Battlefield" && prevZoneType != "ZoneType_Stack" {
+                        appendCardEvent(.played)
+                    } else if newZoneType == "ZoneType_Graveyard" && (prevZoneType == "ZoneType_Battlefield" || prevZoneType == "ZoneType_Hand") {
+                        appendCardEvent(.graveyard)
+                    } else if newZoneType == "ZoneType_Exile" && (prevZoneType == "ZoneType_Battlefield" || prevZoneType == "ZoneType_Graveyard" || prevZoneType == "ZoneType_Stack") {
+                        appendCardEvent(.exiled)
+                    }
+
+                    if (obj["attackState"] as? String) == "AttackState_Attacking" {
+                        appendCardEvent(.attacked)
+                    }
+                }
+
+                guard ownerSeat == current.opponentSeatId, !isHidden else { continue }
+
                 let isInCommandZone = zoneId.map { commandZoneIds.contains($0) } ?? false
                 let isCommanderFlag = (obj["isCommander"] as? Bool) == true
                 if isInCommandZone || opponentCommandInstanceIds.contains(instanceId) || isCommanderFlag {
