@@ -105,12 +105,21 @@ private struct OverviewTabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Match Statistics Overview")
-                            .font(.title2.bold())
-                        Text(store.watcherStatus.label)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+                           let nsImage = NSImage(contentsOf: iconURL) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 36, height: 36)
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Match Statistics Overview")
+                                .font(.title2.bold())
+                            Text(store.watcherStatus.label)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if store.matches.isEmpty {

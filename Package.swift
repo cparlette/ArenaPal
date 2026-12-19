@@ -27,7 +27,10 @@ let package = Package(
         .executableTarget(
             name: "ArenaPal",
             dependencies: ["ArenaPalCore"],
-            path: "Sources/ArenaPal"
+            path: "Sources/ArenaPal",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "ArenaPalCoreTests",
