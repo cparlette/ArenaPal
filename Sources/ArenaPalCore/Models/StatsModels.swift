@@ -262,6 +262,8 @@ public struct DashboardStats: Equatable, Sendable {
     public let todayWins: Int
     public let todayLosses: Int
     public let currentStreak: Int // positive for win streak, negative for loss streak
+    public let longestWinStreak: Int
+    public let longestLossStreak: Int
     public let uniqueOpponents: Int
     public let formatBreakdowns: [FormatBreakdown]
     public let dailyStats: [DailyMatchStats]
@@ -296,6 +298,8 @@ public struct DashboardStats: Equatable, Sendable {
         todayWins: 0,
         todayLosses: 0,
         currentStreak: 0,
+        longestWinStreak: 0,
+        longestLossStreak: 0,
         uniqueOpponents: 0,
         formatBreakdowns: [],
         dailyStats: []
@@ -313,6 +317,8 @@ public struct DashboardStats: Equatable, Sendable {
         todayWins: Int,
         todayLosses: Int,
         currentStreak: Int,
+        longestWinStreak: Int = 0,
+        longestLossStreak: Int = 0,
         uniqueOpponents: Int,
         formatBreakdowns: [FormatBreakdown],
         dailyStats: [DailyMatchStats] = []
@@ -328,6 +334,8 @@ public struct DashboardStats: Equatable, Sendable {
         self.todayWins = todayWins
         self.todayLosses = todayLosses
         self.currentStreak = currentStreak
+        self.longestWinStreak = longestWinStreak
+        self.longestLossStreak = longestLossStreak
         self.uniqueOpponents = uniqueOpponents
         self.formatBreakdowns = formatBreakdowns
         self.dailyStats = dailyStats

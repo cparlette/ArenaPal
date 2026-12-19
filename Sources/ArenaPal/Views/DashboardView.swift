@@ -167,13 +167,22 @@ private struct OverviewTabView: View {
                 LazyVGrid(columns: [
                     GridItem(.flexible()),
                     GridItem(.flexible()),
-                    GridItem(.flexible()),
                     GridItem(.flexible())
                 ], spacing: 12) {
                     kpiCard(title: "Overall Win Rate", value: stats.totalMatches > 0 ? FormatHelpers.percent(stats.winRate) : "—", subtitle: "\(stats.wins)W - \(stats.losses)L (\(stats.totalMatches) matches)")
                     kpiCard(title: "On The Play", value: FormatHelpers.optionalPercent(stats.playWinRate), subtitle: "\(stats.playWins)W - \(stats.playLosses)L")
                     kpiCard(title: "On The Draw", value: FormatHelpers.optionalPercent(stats.drawWinRate), subtitle: "\(stats.drawWins)W - \(stats.drawLosses)L")
                     kpiCard(title: "Tracked Opponents", value: "\(stats.uniqueOpponents)", subtitle: streakLabel(stats.currentStreak))
+                    kpiCard(
+                        title: "Longest Win Streak",
+                        value: stats.longestWinStreak > 0 ? "\(stats.longestWinStreak)W" : "—",
+                        subtitle: stats.currentStreak > 0 ? "Active win streak: \(stats.currentStreak)W" : "Best consecutive wins"
+                    )
+                    kpiCard(
+                        title: "Longest Loss Streak",
+                        value: stats.longestLossStreak > 0 ? "\(stats.longestLossStreak)L" : "—",
+                        subtitle: stats.currentStreak < 0 ? "Active loss streak: \(abs(stats.currentStreak))L" : "Longest losing skid"
+                    )
                 }
 
                 dailyPerformanceSection(stats: stats)

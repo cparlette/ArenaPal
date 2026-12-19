@@ -339,4 +339,28 @@ final class DatabaseManagerTests: XCTestCase {
         XCTAssertEqual(stats.dailyStats[1].drawWinRate ?? -1, 0.0, accuracy: 0.001)
         XCTAssertEqual(stats.dailyStats[1].totalDurationSeconds, 600, accuracy: 0.1)
     }
+
+    func testLongestWinAndLossStreaks() async throws {
+        let db = try DatabaseManager(databaseURL: nil)
+        let base = Date().addingTimeInterval(-3600)
+        // Sequence in chronological order: W, W, W, L, L, W, L, L, L, L
+        let outcomes: [MatchResult] = [.win, .win, .win, .loss, .loss, .win, .loss, .loss, .loss, .loss]
+        for (idx, result) in outcomes.enumerated() {
+            try await db.upsertMatch(MatchRecord(
+                id: "streak-\(idx)",
+                format: "Standard",
+                deckId: "d1",
+                deckName: "Deck 1",
+                opponentId: "o1",
+                opponentName: "Opp 1",
+                result: result,
+                startedAt: base.addingTimeInterval(Double(idx * 60))
+            ))
+        }
+
+        let stats = try await db.computeDashboardStats()
+        XCTAssertEqual(stats.longestWinStreak, 3)
+        XCTAssertEqual(stats.longestLossStreak, 4)
+        XCTAssertEqual(stats.currentStreak, -4)
+    }
 }

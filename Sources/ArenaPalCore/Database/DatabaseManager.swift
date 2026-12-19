@@ -1390,13 +1390,38 @@ public actor DatabaseManager {
             dailyMap[day] = dayAcc
         }
 
-        // Streak (matches are sorted newest-first)
+        // Current streak (matches are sorted newest-first)
         var streak = 0
         for m in matches {
             if m.result == .win {
                 if streak >= 0 { streak += 1 } else { break }
             } else if m.result == .loss {
                 if streak <= 0 { streak -= 1 } else { break }
+            } else if m.result == .draw {
+                break
+            }
+        }
+
+        // Longest win/loss streaks (chronological order)
+        var longestWinStreak = 0
+        var longestLossStreak = 0
+        var runWin = 0
+        var runLoss = 0
+        for m in matches.reversed() {
+            switch m.result {
+            case .win:
+                runWin += 1
+                runLoss = 0
+                if runWin > longestWinStreak { longestWinStreak = runWin }
+            case .loss:
+                runLoss += 1
+                runWin = 0
+                if runLoss > longestLossStreak { longestLossStreak = runLoss }
+            case .draw:
+                runWin = 0
+                runLoss = 0
+            case .incomplete:
+                break
             }
         }
 
@@ -1432,6 +1457,8 @@ public actor DatabaseManager {
             todayWins: todayWins,
             todayLosses: todayLosses,
             currentStreak: streak,
+            longestWinStreak: longestWinStreak,
+            longestLossStreak: longestLossStreak,
             uniqueOpponents: opponentIds.count,
             formatBreakdowns: breakdowns,
             dailyStats: dailyStats
