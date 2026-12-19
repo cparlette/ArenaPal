@@ -1234,6 +1234,7 @@ private struct DecksTabView: View {
 private struct OpponentsTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var searchText = ""
+    @State private var onlyRepeatOpponents = false
     @State private var selectedOpponentId: String?
     @State private var selectedOppDeckId: String?
     @State private var selectedMatchForDetail: MatchRecord?
@@ -1245,10 +1246,17 @@ private struct OpponentsTabView: View {
     @State private var noteDraft = ""
     @State private var tagsDraft = ""
 
+    private var repeatOpponentCount: Int {
+        store.opponents.filter { $0.totalMatches > 1 }.count
+    }
+
     private var filteredOpponents: [OpponentSummary] {
+        let base = onlyRepeatOpponents
+            ? store.opponents.filter { $0.totalMatches > 1 }
+            : store.opponents
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return store.opponents }
-        return store.opponents.filter {
+        if q.isEmpty { return base }
+        return base.filter {
             $0.opponent.displayName.lowercased().contains(q)
             || $0.opponent.notes.lowercased().contains(q)
             || $0.opponent.tags.joined(separator: " ").lowercased().contains(q)
@@ -1263,9 +1271,20 @@ private struct OpponentsTabView: View {
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
-                TextField("Search opponents, decks, notes, tags...", text: $searchText)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(12)
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("Search opponents, decks, notes, tags...", text: $searchText)
+                        .textFieldStyle(.roundedBorder)
+                    HStack {
+                        Toggle("Played more than once (\(repeatOpponentCount))", isOn: $onlyRepeatOpponents)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+                        Spacer()
+                        Text("\(filteredOpponents.count) shown")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(12)
                 Divider()
 
                 List(filteredOpponents, selection: $selectedOpponentId) { summary in
