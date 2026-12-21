@@ -641,6 +641,14 @@ private struct MatchDetailInspectorView: View {
                         Text("Format:").foregroundStyle(.secondary)
                         Text(match.format)
                     }
+                    if !match.eventId.isEmpty {
+                        GridRow {
+                            Text("Event ID:").foregroundStyle(.secondary)
+                            Text(match.eventId)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     GridRow {
                         Text("Play / Draw:").foregroundStyle(.secondary)
                         Text(match.onPlay == true ? "On the Play" : (match.onPlay == false ? "On the Draw" : "Unknown"))

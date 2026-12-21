@@ -189,7 +189,8 @@ public actor DatabaseManager {
         UPDATE matches
         SET format = 'Competitive Brawl'
         WHERE format = 'Brawl'
-          AND (lower(event_id) LIKE '%competitive%'
+          AND (lower(event_id) LIKE '%ladder%'
+               OR lower(event_id) LIKE '%competitive%'
                OR lower(event_id) LIKE '%comp%'
                OR lower(event_id) LIKE '%ranked%'
                OR lower(event_id) LIKE '%metagame%'

@@ -109,7 +109,9 @@ final class MTGALogParserTests: XCTestCase {
 
     func testDistinguishesBrawlStandardBrawlAndCompetitiveBrawl() {
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Historic_Brawl"), "Brawl")
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Play_Brawl_Historic"), "Brawl")
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Standard_Brawl"), "Standard Brawl")
+        XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Ladder"), "Competitive Brawl")
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Competitive_Brawl"), "Competitive Brawl")
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Metagame_Challenge"), "Competitive Brawl")
         XCTAssertEqual(MTGALogParser.humanFormatName(fromEventId: "Brawl_Ranked"), "Competitive Brawl")
