@@ -158,7 +158,7 @@ private struct ManaSymbolView: View {
         case "W": return "sun.max.fill"
         case "U": return "drop.fill"
         case "R": return "flame.fill"
-        case "G": return "leaf.fill"
+        case "G": return "tree.fill"
         case "C": return "diamond.fill"
         case "S": return "snowflake"
         default: return nil
