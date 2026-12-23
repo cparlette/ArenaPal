@@ -807,9 +807,7 @@ private struct MatchDetailInspectorView: View {
                                     .font(.subheadline)
                                 Spacer()
                                 if let mana = card.cardInfo?.manaCost, !mana.isEmpty {
-                                    Text(mana)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
+                                    ManaCostView(manaCost: mana, size: 14)
                                 }
                             }
                             .padding(.vertical, 2)
@@ -903,9 +901,7 @@ private struct MatchDetailInspectorView: View {
                                         .lineLimit(1)
                                     Spacer()
                                     if let mana = resolvedTurnCardMap[grpId]?.manaCost, !mana.isEmpty {
-                                        Text(mana)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
+                                        ManaCostView(manaCost: mana, size: 13)
                                     }
                                 } else if !event.detail.isEmpty {
                                     Text(event.detail)
@@ -1487,9 +1483,7 @@ private struct DecksTabView: View {
                         .lineLimit(1)
                     Spacer()
                     if let mana = card.cardInfo?.manaCost, !mana.isEmpty {
-                        Text(mana)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                        ManaCostView(manaCost: mana, size: 15)
                     }
                 }
                 .padding(.horizontal, 8)
