@@ -939,6 +939,7 @@ private struct DecksTabView: View {
     @State private var inferredDeckColors: [ManaColor] = []
     @State private var previewedCardId: Int?
     @State private var expandedCardIds: Set<Int> = []
+    @State private var enrichingCardIds: Set<Int> = []
     @State private var selectedMatchForDetail: MatchRecord?
 
     private var filteredDecks: [DeckSummary] {
@@ -1088,7 +1089,7 @@ private struct DecksTabView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            VStack(spacing: 4) {
+                            LazyVStack(spacing: 4) {
                                 ForEach(mainDeckCards) { card in
                                     deckCardRow(card)
                                 }
@@ -1099,7 +1100,7 @@ private struct DecksTabView: View {
                             Divider()
                             Text("Sideboard (\(sideTotal))")
                                 .font(.headline)
-                            VStack(spacing: 4) {
+                            LazyVStack(spacing: 4) {
                                 ForEach(sideboardCards) { card in
                                     deckCardRow(card)
                                 }
@@ -1169,7 +1170,7 @@ private struct DecksTabView: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            VStack(spacing: 6) {
+                            LazyVStack(spacing: 6) {
                                 ForEach(deckMatches) { match in
                                     Button {
                                         selectedMatchForDetail = match
@@ -1187,7 +1188,7 @@ private struct DecksTabView: View {
                                                     }
                                                     Text("\(match.turnCount) turns")
                                                     Text(FormatHelpers.duration(match.durationSeconds))
-                                                    Text(match.startedAt, style: .relative)
+                                                    Text(match.startedAt.formatted(date: .abbreviated, time: .shortened))
                                                 }
                                                 .font(.caption2)
                                                 .foregroundStyle(.secondary)
@@ -1213,6 +1214,32 @@ private struct DecksTabView: View {
                 .onChange(of: summary.id, initial: true) { _, _ in
                     selectedVersionId = nil
                     isVersionHistoryExpanded = false
+                    expandedCardIds = []
+                    enrichingCardIds = []
+                    versionAddedCards = [:]
+                    versionRemovedCards = [:]
+                }
+                .onChange(of: isVersionHistoryExpanded) { _, expanded in
+                    guard expanded else { return }
+                    let versions = store.deckVersionsByDeckId[summary.id] ?? []
+                    guard versions.count > 1 else { return }
+                    Task {
+                        var addedMap = versionAddedCards
+                        var removedMap = versionRemovedCards
+                        for v in versions.dropFirst() {
+                            if Task.isCancelled { return }
+                            if !v.addedCards.isEmpty && addedMap[v.id] == nil {
+                                addedMap[v.id] = await store.resolveDiffCards(v.addedCards)
+                            }
+                            if !v.removedCards.isEmpty && removedMap[v.id] == nil {
+                                removedMap[v.id] = await store.resolveDiffCards(v.removedCards)
+                            }
+                        }
+                        if !Task.isCancelled {
+                            versionAddedCards = addedMap
+                            versionRemovedCards = removedMap
+                        }
+                    }
                 }
                 .sheet(item: $selectedMatchForDetail) { match in
                     MatchDetailInspectorView(store: store, match: match) {
@@ -1224,20 +1251,7 @@ private struct DecksTabView: View {
                     inferredDeckColors = []
                     let versions = store.deckVersionsByDeckId[summary.id] ?? []
 
-                    // Resolve diff cards for all versions
-                    var addedMap: [String: [ResolvedDiffCard]] = [:]
-                    var removedMap: [String: [ResolvedDiffCard]] = [:]
-                    for v in versions {
-                        if !v.addedCards.isEmpty {
-                            addedMap[v.id] = await store.resolveDiffCards(v.addedCards)
-                        }
-                        if !v.removedCards.isEmpty {
-                            removedMap[v.id] = await store.resolveDiffCards(v.removedCards)
-                        }
-                    }
-                    versionAddedCards = addedMap
-                    versionRemovedCards = removedMap
-
+                    // 1. Resolve the active deck's cards FIRST from local cache/DB so the list loads immediately
                     let activeRecord: DeckRecord?
                     if let selectedVersionId,
                        let ver = versions.first(where: { $0.id == selectedVersionId }) {
@@ -1248,22 +1262,31 @@ private struct DecksTabView: View {
 
                     if let record = activeRecord {
                         let initial = await store.resolveCardsForDeck(record)
+                        if Task.isCancelled { return }
                         commandZoneCards = initial.commandZone
                         mainDeckCards = initial.main
                         sideboardCards = initial.sideboard
                         inferredDeckColors = collectColors(from: initial.commandZone + initial.main + initial.sideboard)
-
-                        let enriched = await store.enrichCardsForDeck(record)
-                        if !Task.isCancelled {
-                            commandZoneCards = enriched.commandZone
-                            mainDeckCards = enriched.main
-                            sideboardCards = enriched.sideboard
-                            inferredDeckColors = collectColors(from: enriched.commandZone + enriched.main + enriched.sideboard)
-                        }
                     } else {
                         commandZoneCards = []
                         mainDeckCards = []
                         sideboardCards = []
+                    }
+
+                    // 2. Resolve diff cards for the latest version (older versions resolve lazily when expanded)
+                    if let latest = versions.first {
+                        var addedMap = versionAddedCards
+                        var removedMap = versionRemovedCards
+                        if !latest.addedCards.isEmpty && addedMap[latest.id] == nil {
+                            addedMap[latest.id] = await store.resolveDiffCards(latest.addedCards)
+                        }
+                        if !latest.removedCards.isEmpty && removedMap[latest.id] == nil {
+                            removedMap[latest.id] = await store.resolveDiffCards(latest.removedCards)
+                        }
+                        if !Task.isCancelled {
+                            versionAddedCards = addedMap
+                            versionRemovedCards = removedMap
+                        }
                     }
                 }
             } else {
@@ -1416,6 +1439,27 @@ private struct DecksTabView: View {
         return colors
     }
 
+    private func enrichCardIfNeeded(_ card: ResolvedSeenCard) {
+        let needsDetails = (card.cardInfo == nil || card.cardInfo?.rulesText.isEmpty == true || card.cardInfo?.imageURL.isEmpty == true)
+        guard needsDetails, !enrichingCardIds.contains(card.id) else { return }
+        enrichingCardIds.insert(card.id)
+        Task {
+            let enriched = await store.enrichCard(card.grpId)
+            enrichingCardIds.remove(card.id)
+            guard let enriched else { return }
+            let updated = ResolvedSeenCard(grpId: card.grpId, quantity: card.quantity, cardInfo: enriched)
+            if let idx = commandZoneCards.firstIndex(where: { $0.id == card.id }) {
+                commandZoneCards[idx] = updated
+            }
+            if let idx = mainDeckCards.firstIndex(where: { $0.id == card.id }) {
+                mainDeckCards[idx] = updated
+            }
+            if let idx = sideboardCards.firstIndex(where: { $0.id == card.id }) {
+                sideboardCards[idx] = updated
+            }
+        }
+    }
+
     private func deckCardRow(_ card: ResolvedSeenCard, isCommander: Bool = false) -> some View {
         let isExpanded = expandedCardIds.contains(card.id)
         return VStack(alignment: .leading, spacing: 0) {
@@ -1425,6 +1469,7 @@ private struct DecksTabView: View {
                         expandedCardIds.remove(card.id)
                     } else {
                         expandedCardIds.insert(card.id)
+                        enrichCardIfNeeded(card)
                     }
                 }
             } label: {
@@ -1487,6 +1532,14 @@ private struct DecksTabView: View {
                                 .foregroundStyle(.primary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .multilineTextAlignment(.leading)
+                        } else if enrichingCardIds.contains(card.id) {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Loading card details...")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         } else {
                             Text("No rules text available.")
                                 .font(.caption)

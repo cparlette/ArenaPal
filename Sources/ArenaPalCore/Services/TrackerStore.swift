@@ -20,6 +20,12 @@ public struct ResolvedSeenCard: Identifiable, Equatable, Sendable {
     public let quantity: Int
     public let cardInfo: CardInfo?
 
+    public init(grpId: Int, quantity: Int, cardInfo: CardInfo?) {
+        self.grpId = grpId
+        self.quantity = quantity
+        self.cardInfo = cardInfo
+    }
+
     public var displayName: String {
         cardInfo?.name ?? "Card #\(grpId)"
     }
@@ -343,6 +349,10 @@ public final class TrackerStore: ObservableObject {
             list.append(ResolvedSeenCard(grpId: grpId, quantity: 1, cardInfo: info))
         }
         return list
+    }
+
+    public func enrichCard(_ grpId: Int) async -> CardInfo? {
+        await cardService.enrichCardDetails(grpId)
     }
 
     public func resolveCardsForDeck(_ deck: DeckRecord) async -> (commandZone: [ResolvedSeenCard], main: [ResolvedSeenCard], sideboard: [ResolvedSeenCard]) {
