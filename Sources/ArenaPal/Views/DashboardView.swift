@@ -930,6 +930,7 @@ private struct DecksTabView: View {
     @State private var searchText = ""
     @State private var selectedDeckId: String?
     @State private var selectedVersionId: String?
+    @State private var isVersionHistoryExpanded = false
     @State private var commandZoneCards: [ResolvedSeenCard] = []
     @State private var mainDeckCards: [ResolvedSeenCard] = []
     @State private var sideboardCards: [ResolvedSeenCard] = []
@@ -1121,9 +1122,39 @@ private struct DecksTabView: View {
                                 }
                             }
 
-                            VStack(spacing: 8) {
-                                ForEach(versions) { version in
-                                    deckVersionCard(version, isLatest: version.id == versions.first?.id)
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let latestVersion = versions.first {
+                                    deckVersionCard(latestVersion, isLatest: true)
+                                }
+
+                                if versions.count > 1 {
+                                    let olderVersions = Array(versions.dropFirst())
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.18)) {
+                                            isVersionHistoryExpanded.toggle()
+                                        }
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: isVersionHistoryExpanded ? "chevron.down" : "chevron.right")
+                                                .font(.caption2.weight(.semibold))
+                                            Text(isVersionHistoryExpanded
+                                                 ? "Hide full history"
+                                                 : "Show full history (\(olderVersions.count) older \(olderVersions.count == 1 ? "version" : "versions"))")
+                                                .font(.caption.weight(.medium))
+                                            Spacer()
+                                        }
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if isVersionHistoryExpanded {
+                                        ForEach(olderVersions) { version in
+                                            deckVersionCard(version, isLatest: false)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1181,6 +1212,7 @@ private struct DecksTabView: View {
                 .frame(minWidth: 320)
                 .onChange(of: summary.id, initial: true) { _, _ in
                     selectedVersionId = nil
+                    isVersionHistoryExpanded = false
                 }
                 .sheet(item: $selectedMatchForDetail) { match in
                     MatchDetailInspectorView(store: store, match: match) {
