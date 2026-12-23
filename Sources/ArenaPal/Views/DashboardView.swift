@@ -123,6 +123,7 @@ private enum DailyRangeFilter: String, CaseIterable, Identifiable {
 private struct OverviewTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var dailyRange: DailyRangeFilter = .fourteenDays
+    @State private var hoveredDailyDay: Date?
 
     private func filteredDailyStats(from stats: DashboardStats) -> [DailyMatchStats] {
         guard let days = dailyRange.dayCount else { return stats.dailyStats }
@@ -321,6 +322,36 @@ private struct OverviewTabView: View {
         return "No active streak"
     }
 
+    private func dailyHoverTooltip(for item: DailyMatchStats) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.day.formatted(.dateTime.month(.abbreviated).day().year()))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.primary)
+            HStack(spacing: 8) {
+                Text("\(item.wins)W")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.green)
+                Text("\(item.losses)L")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.red)
+                if item.decidedMatches > 0 {
+                    Text("(\(FormatHelpers.percent(item.winRate)))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(.separator.opacity(0.6), lineWidth: 0.5)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 3, x: 0, y: 1)
+        .allowsHitTesting(false)
+    }
+
     @ViewBuilder
     private func dailyPerformanceSection(stats: DashboardStats) -> some View {
         let daily = filteredDailyStats(from: stats)
@@ -360,17 +391,22 @@ private struct OverviewTabView: View {
                 } else {
                     HStack(alignment: .top, spacing: 16) {
                         VStack(alignment: .leading, spacing: 6) {
+                            let hoveredItem = hoveredDailyDay.flatMap { day in
+                                daily.first(where: { Calendar.current.isDate($0.day, inSameDayAs: day) })
+                            }
                             Text("Matches per Day (Wins / Losses)")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Chart {
                                 ForEach(daily) { item in
+                                    let isDimmed = hoveredItem != nil && hoveredItem?.id != item.id
                                     if item.wins > 0 {
                                         BarMark(
                                             x: .value("Day", item.day, unit: .day),
                                             y: .value("Matches", item.wins)
                                         )
                                         .foregroundStyle(by: .value("Outcome", "Wins"))
+                                        .opacity(isDimmed ? 0.4 : 1.0)
                                     }
                                     if item.losses > 0 {
                                         BarMark(
@@ -378,7 +414,22 @@ private struct OverviewTabView: View {
                                             y: .value("Matches", item.losses)
                                         )
                                         .foregroundStyle(by: .value("Outcome", "Losses"))
+                                        .opacity(isDimmed ? 0.4 : 1.0)
                                     }
+                                }
+
+                                if let hovered = hoveredItem {
+                                    RuleMark(x: .value("Day", hovered.day, unit: .day))
+                                        .foregroundStyle(.secondary.opacity(0.35))
+                                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                                        .annotation(
+                                            position: .top,
+                                            alignment: .center,
+                                            spacing: 6,
+                                            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                                        ) {
+                                            dailyHoverTooltip(for: hovered)
+                                        }
                                 }
                             }
                             .chartForegroundStyleScale([
@@ -387,6 +438,37 @@ private struct OverviewTabView: View {
                             ])
                             .chartYAxis {
                                 AxisMarks(position: .leading)
+                            }
+                            .chartOverlay { proxy in
+                                GeometryReader { geometry in
+                                    Rectangle()
+                                        .fill(.clear)
+                                        .contentShape(Rectangle())
+                                        .onContinuousHover { phase in
+                                            switch phase {
+                                            case .active(let location):
+                                                guard let plotFrame = proxy.plotFrame else {
+                                                    hoveredDailyDay = nil
+                                                    return
+                                                }
+                                                let origin = geometry[plotFrame].origin
+                                                let plotX = location.x - origin.x
+                                                guard plotX >= 0, plotX <= geometry[plotFrame].width,
+                                                      let date = proxy.value(atX: plotX, as: Date.self) else {
+                                                    hoveredDailyDay = nil
+                                                    return
+                                                }
+                                                let cal = Calendar.current
+                                                if let match = daily.first(where: { cal.isDate($0.day, inSameDayAs: date) }) {
+                                                    hoveredDailyDay = match.day
+                                                } else {
+                                                    hoveredDailyDay = nil
+                                                }
+                                            case .ended:
+                                                hoveredDailyDay = nil
+                                            }
+                                        }
+                                }
                             }
                             .frame(height: 180)
                         }
