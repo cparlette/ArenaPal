@@ -130,7 +130,11 @@ private struct ManaSymbolView: View {
                     )
                 )
 
-            if let icon = Self.iconName(for: symbol) {
+            if symbol == "B" {
+                SkullIcon()
+                    .fill(Self.foregroundColor(for: symbol), style: FillStyle(eoFill: true))
+                    .frame(width: size * 0.62, height: size * 0.62)
+            } else if let icon = Self.iconName(for: symbol) {
                 Image(systemName: icon)
                     .resizable()
                     .scaledToFit()
@@ -153,7 +157,6 @@ private struct ManaSymbolView: View {
         switch symbol {
         case "W": return "sun.max.fill"
         case "U": return "drop.fill"
-        case "B": return "moon.fill"
         case "R": return "flame.fill"
         case "G": return "leaf.fill"
         case "C": return "diamond.fill"
@@ -181,6 +184,64 @@ private struct ManaSymbolView: View {
         case "S": return Color(red: 0.15, green: 0.30, blue: 0.45)
         default: return .white
         }
+    }
+}
+
+private struct SkullIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var path = Path()
+
+        // Cranium + jaw silhouette
+        path.move(to: CGPoint(x: w * 0.50, y: h * 0.04))
+        path.addCurve(
+            to: CGPoint(x: w * 0.94, y: h * 0.46),
+            control1: CGPoint(x: w * 0.80, y: h * 0.04),
+            control2: CGPoint(x: w * 0.96, y: h * 0.22)
+        )
+        path.addCurve(
+            to: CGPoint(x: w * 0.72, y: h * 0.76),
+            control1: CGPoint(x: w * 0.93, y: h * 0.62),
+            control2: CGPoint(x: w * 0.84, y: h * 0.72)
+        )
+        path.addLine(to: CGPoint(x: w * 0.72, y: h * 0.93))
+        path.addQuadCurve(to: CGPoint(x: w * 0.65, y: h * 0.96), control: CGPoint(x: w * 0.72, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.60, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.58, y: h * 0.85))
+        path.addLine(to: CGPoint(x: w * 0.53, y: h * 0.85))
+        path.addLine(to: CGPoint(x: w * 0.53, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.47, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.47, y: h * 0.85))
+        path.addLine(to: CGPoint(x: w * 0.42, y: h * 0.85))
+        path.addLine(to: CGPoint(x: w * 0.40, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.35, y: h * 0.96))
+        path.addQuadCurve(to: CGPoint(x: w * 0.28, y: h * 0.93), control: CGPoint(x: w * 0.28, y: h * 0.96))
+        path.addLine(to: CGPoint(x: w * 0.28, y: h * 0.76))
+        path.addCurve(
+            to: CGPoint(x: w * 0.06, y: h * 0.46),
+            control1: CGPoint(x: w * 0.16, y: h * 0.72),
+            control2: CGPoint(x: w * 0.07, y: h * 0.62)
+        )
+        path.addCurve(
+            to: CGPoint(x: w * 0.50, y: h * 0.04),
+            control1: CGPoint(x: w * 0.04, y: h * 0.22),
+            control2: CGPoint(x: w * 0.20, y: h * 0.04)
+        )
+        path.closeSubpath()
+
+        // Left eye socket
+        path.addEllipse(in: CGRect(x: w * 0.19, y: h * 0.36, width: w * 0.24, height: h * 0.25))
+        // Right eye socket
+        path.addEllipse(in: CGRect(x: w * 0.57, y: h * 0.36, width: w * 0.24, height: h * 0.25))
+
+        // Nose cavity
+        path.move(to: CGPoint(x: w * 0.50, y: h * 0.56))
+        path.addLine(to: CGPoint(x: w * 0.57, y: h * 0.71))
+        path.addLine(to: CGPoint(x: w * 0.43, y: h * 0.71))
+        path.closeSubpath()
+
+        return path
     }
 }
 
