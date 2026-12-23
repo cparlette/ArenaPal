@@ -937,6 +937,7 @@ private struct DecksTabView: View {
     @State private var versionRemovedCards: [String: [ResolvedDiffCard]] = [:]
     @State private var inferredDeckColors: [ManaColor] = []
     @State private var previewedCardId: Int?
+    @State private var expandedCardIds: Set<Int> = []
     @State private var selectedMatchForDetail: MatchRecord?
 
     private var filteredDecks: [DeckSummary] {
@@ -1384,66 +1385,97 @@ private struct DecksTabView: View {
     }
 
     private func deckCardRow(_ card: ResolvedSeenCard, isCommander: Bool = false) -> some View {
-        Button {
-            previewedCardId = card.id
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                cardThumbnail(urlString: card.cardInfo?.imageURL ?? "", width: 46, height: 64)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(card.quantity)x")
-                            .font(.caption.monospacedDigit().bold())
-                            .foregroundStyle(.secondary)
-                        Text(card.displayName)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Spacer()
-                        if let mana = card.cardInfo?.manaCost, !mana.isEmpty {
-                            Text(mana)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if let typeLine = card.cardInfo?.typeLine, !typeLine.isEmpty {
-                        Text(typeLine)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-
-                    if let rules = card.cardInfo?.rulesText, !rules.isEmpty {
-                        Text(rules)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .multilineTextAlignment(.leading)
+        let isExpanded = expandedCardIds.contains(card.id)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    if isExpanded {
+                        expandedCardIds.remove(card.id)
+                    } else {
+                        expandedCardIds.insert(card.id)
                     }
                 }
+            } label: {
+                HStack(alignment: .center, spacing: 6) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 10)
+                    Text("\(card.quantity)x")
+                        .font(.caption.monospacedDigit().bold())
+                        .foregroundStyle(.secondary)
+                    Text(card.displayName)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer()
+                    if let mana = card.cardInfo?.manaCost, !mana.isEmpty {
+                        Text(mana)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .padding(8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                (isCommander ? Color.orange.opacity(0.12) : Color.secondary.opacity(0.08)),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isCommander ? Color.orange.opacity(0.35) : Color.clear, lineWidth: 1)
-            )
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider()
+                    .padding(.horizontal, 8)
+
+                HStack(alignment: .top, spacing: 12) {
+                    Button {
+                        previewedCardId = card.id
+                    } label: {
+                        cardThumbnail(urlString: card.cardInfo?.imageURL ?? "", width: 112, height: 156)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(
+                        isPresented: Binding(
+                            get: { previewedCardId == card.id },
+                            set: { if !$0 { previewedCardId = nil } }
+                        ),
+                        arrowEdge: .leading
+                    ) {
+                        cardPreviewPopover(card)
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let typeLine = card.cardInfo?.typeLine, !typeLine.isEmpty {
+                            Text(typeLine)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        if let rules = card.cardInfo?.rulesText, !rules.isEmpty {
+                            Text(rules)
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .multilineTextAlignment(.leading)
+                        } else {
+                            Text("No rules text available.")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .italic()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(10)
+            }
         }
-        .buttonStyle(.plain)
-        .popover(
-            isPresented: Binding(
-                get: { previewedCardId == card.id },
-                set: { if !$0 { previewedCardId = nil } }
-            ),
-            arrowEdge: .leading
-        ) {
-            cardPreviewPopover(card)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            (isCommander ? Color.orange.opacity(0.12) : Color.secondary.opacity(0.08)),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isCommander ? Color.orange.opacity(0.35) : Color.clear, lineWidth: 1)
+        )
     }
 
     @ViewBuilder
