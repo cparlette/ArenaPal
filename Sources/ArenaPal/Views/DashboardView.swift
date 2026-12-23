@@ -921,12 +921,28 @@ private struct MatchDetailInspectorView: View {
 
 // MARK: - Decks Tab
 
+private enum DeckGroupingMode: String, CaseIterable, Identifiable {
+    case none = "All"
+    case cardType = "Type"
+    case manaValue = "Mana Value"
+
+    var id: String { rawValue }
+}
+
+private struct DeckCardGroup: Identifiable {
+    let id: String
+    let title: String
+    let cards: [ResolvedSeenCard]
+    var totalCount: Int { cards.reduce(0) { $0 + $1.quantity } }
+}
+
 private struct DecksTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var searchText = ""
     @State private var selectedDeckId: String?
     @State private var selectedVersionId: String?
     @State private var isVersionHistoryExpanded = false
+    @State private var groupingMode: DeckGroupingMode = .none
     @State private var commandZoneCards: [ResolvedSeenCard] = []
     @State private var mainDeckCards: [ResolvedSeenCard] = []
     @State private var sideboardCards: [ResolvedSeenCard] = []
@@ -1078,16 +1094,46 @@ private struct DecksTabView: View {
                             Text("Main Deck (\(mainTotal))")
                                 .font(.headline)
                             Spacer()
+                            Picker("Group by", selection: $groupingMode) {
+                                ForEach(DeckGroupingMode.allCases) { mode in
+                                    Text(mode.rawValue).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 210)
                         }
 
                         if mainDeckCards.isEmpty {
                             Text("No card list captured for this deck yet.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                        } else {
+                        } else if groupingMode == .none {
                             LazyVStack(spacing: 4) {
                                 ForEach(mainDeckCards) { card in
                                     deckCardRow(card)
+                                }
+                            }
+                        } else {
+                            let groups = groupedCards(mainDeckCards, by: groupingMode)
+                            LazyVStack(alignment: .leading, spacing: 12) {
+                                ForEach(groups) { group in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(group.title)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                            Text("(\(group.totalCount))")
+                                                .font(.caption.monospacedDigit())
+                                                .foregroundStyle(.tertiary)
+                                            Spacer()
+                                        }
+                                        .padding(.top, 2)
+
+                                        ForEach(group.cards) { card in
+                                            deckCardRow(card)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1423,6 +1469,73 @@ private struct DecksTabView: View {
         .onTapGesture {
             selectedVersionId = isLatest ? nil : version.id
         }
+    }
+
+    private func groupedCards(_ cards: [ResolvedSeenCard], by mode: DeckGroupingMode) -> [DeckCardGroup] {
+        switch mode {
+        case .none:
+            return [DeckCardGroup(id: "all", title: "All", cards: cards)]
+        case .cardType:
+            let order = ["Creatures", "Planeswalkers", "Battles", "Instants", "Sorceries", "Artifacts", "Enchantments", "Lands", "Other"]
+            var buckets: [String: [ResolvedSeenCard]] = [:]
+            for card in cards {
+                let category = cardTypeCategory(for: card)
+                buckets[category, default: []].append(card)
+            }
+            return order.compactMap { key in
+                guard let items = buckets[key], !items.isEmpty else { return nil }
+                return DeckCardGroup(id: "type-\(key)", title: key, cards: items)
+            }
+        case .manaValue:
+            var buckets: [Int: [ResolvedSeenCard]] = [:]
+            var lands: [ResolvedSeenCard] = []
+            var unknown: [ResolvedSeenCard] = []
+
+            for card in cards {
+                let frontType = frontFaceType(for: card)
+                if frontType.contains("land") {
+                    lands.append(card)
+                } else if let cmc = card.cardInfo?.cmc {
+                    let bucket = min(Int(cmc), 7)
+                    buckets[bucket, default: []].append(card)
+                } else {
+                    unknown.append(card)
+                }
+            }
+
+            var groups: [DeckCardGroup] = []
+            for mv in buckets.keys.sorted() {
+                if let items = buckets[mv], !items.isEmpty {
+                    let label = mv >= 7 ? "MV 7+" : "MV \(mv)"
+                    groups.append(DeckCardGroup(id: "mv-\(mv)", title: label, cards: items))
+                }
+            }
+            if !lands.isEmpty {
+                groups.append(DeckCardGroup(id: "mv-lands", title: "Lands", cards: lands))
+            }
+            if !unknown.isEmpty {
+                groups.append(DeckCardGroup(id: "mv-unknown", title: "Unknown", cards: unknown))
+            }
+            return groups
+        }
+    }
+
+    private func frontFaceType(for card: ResolvedSeenCard) -> String {
+        let full = card.cardInfo?.typeLine ?? ""
+        return (full.components(separatedBy: " // ").first ?? full).lowercased()
+    }
+
+    private func cardTypeCategory(for card: ResolvedSeenCard) -> String {
+        let t = frontFaceType(for: card)
+        if t.contains("creature") { return "Creatures" }
+        if t.contains("planeswalker") { return "Planeswalkers" }
+        if t.contains("battle") { return "Battles" }
+        if t.contains("instant") { return "Instants" }
+        if t.contains("sorcery") { return "Sorceries" }
+        if t.contains("artifact") { return "Artifacts" }
+        if t.contains("enchantment") { return "Enchantments" }
+        if t.contains("land") { return "Lands" }
+        return "Other"
     }
 
     private func collectColors(from cards: [ResolvedSeenCard]) -> [ManaColor] {
