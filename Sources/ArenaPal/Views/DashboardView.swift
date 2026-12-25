@@ -620,10 +620,19 @@ private struct OverviewTabView: View {
 
 // MARK: - Matches Tab
 
+private enum MatchResultFilter: String, CaseIterable, Identifiable {
+    case all = "Both"
+    case wins = "Wins"
+    case losses = "Losses"
+
+    var id: String { rawValue }
+}
+
 private struct MatchesTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var searchText = ""
     @State private var selectedFormat = "All"
+    @State private var selectedResultFilter: MatchResultFilter = .all
     @State private var selectedDays: Set<Date> = []
     @State private var showCalendarPicker = false
     @State private var calendarMonth: Date = Date()
@@ -717,8 +726,14 @@ private struct MatchesTabView: View {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return store.matches.filter { m in
             let formatOK = selectedFormat == "All" || m.format == selectedFormat
+            let resultOK: Bool
+            switch selectedResultFilter {
+            case .all: resultOK = true
+            case .wins: resultOK = m.result == .win
+            case .losses: resultOK = m.result == .loss
+            }
             let dayOK = selectedDays.isEmpty || selectedDays.contains(cal.startOfDay(for: m.startedAt))
-            guard formatOK && dayOK else { return false }
+            guard formatOK && resultOK && dayOK else { return false }
             if q.isEmpty { return true }
             let pCmd = commanderName(for: playerCommanderIds(for: m)).lowercased()
             let oCmd = commanderName(for: m.opponentCommanderCardIds).lowercased()
@@ -778,6 +793,16 @@ private struct MatchesTabView: View {
                             .font(.caption)
                             .buttonStyle(.link)
                         }
+
+                        Picker("Result", selection: $selectedResultFilter) {
+                            ForEach(MatchResultFilter.allCases) { filter in
+                                Text(filter.rawValue).tag(filter)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(width: 170)
 
                         Spacer()
 
