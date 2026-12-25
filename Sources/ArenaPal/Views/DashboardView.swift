@@ -625,10 +625,73 @@ private struct MatchesTabView: View {
     @State private var searchText = ""
     @State private var selectedFormat = "All"
     @State private var selectedMatchId: String?
+    @State private var commanderCardMap: [Int: CardInfo] = [:]
 
     private var availableFormats: [String] {
         let formats = Set(store.matches.map { $0.format }.filter { !$0.isEmpty })
         return ["All"] + formats.sorted()
+    }
+
+    private func isBrawlFormat(_ format: String) -> Bool {
+        format == "Brawl" || format == "Competitive Brawl"
+    }
+
+    private func playerDeck(for match: MatchRecord) -> DeckRecord? {
+        if !match.deckId.isEmpty, let deck = store.decksById[match.deckId] {
+            return deck
+        }
+        return store.decksById.values.first { $0.name == match.deckName }
+    }
+
+    private func playerCommanderIds(for match: MatchRecord) -> [Int] {
+        playerDeck(for: match)?.commandZone.map(\.grpId) ?? []
+    }
+
+    private func playerColors(for match: MatchRecord) -> [ManaColor] {
+        if let deck = playerDeck(for: match), !deck.colors.isEmpty {
+            return deck.colors
+        }
+        if let summary = store.deckSummaries.first(where: { $0.id == match.deckId || $0.name == match.deckName }),
+           !summary.colors.isEmpty {
+            return summary.colors
+        }
+        return inferredColors(from: playerCommanderIds(for: match))
+    }
+
+    private func opponentColors(for match: MatchRecord) -> [ManaColor] {
+        if !match.opponentColors.isEmpty {
+            return match.opponentColors
+        }
+        return inferredColors(from: match.opponentCommanderCardIds)
+    }
+
+    private func inferredColors(from cardIds: [Int]) -> [ManaColor] {
+        var colors: [ManaColor] = []
+        for id in cardIds {
+            for c in commanderCardMap[id]?.colors ?? [] where !colors.contains(c) {
+                colors.append(c)
+            }
+        }
+        return colors
+    }
+
+    private func commanderName(for cardIds: [Int]) -> String {
+        let names = cardIds.compactMap { id -> String? in
+            if let name = commanderCardMap[id]?.name, !name.isEmpty {
+                return name
+            }
+            return nil
+        }
+        return names.joined(separator: " / ")
+    }
+
+    private var allBrawlCommanderIds: [Int] {
+        var ids = Set<Int>()
+        for match in store.matches where isBrawlFormat(match.format) {
+            ids.formUnion(match.opponentCommanderCardIds)
+            ids.formUnion(playerCommanderIds(for: match))
+        }
+        return ids.sorted()
     }
 
     private var filteredMatches: [MatchRecord] {
@@ -636,11 +699,15 @@ private struct MatchesTabView: View {
             let formatOK = selectedFormat == "All" || m.format == selectedFormat
             let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if q.isEmpty { return formatOK }
+            let pCmd = commanderName(for: playerCommanderIds(for: m)).lowercased()
+            let oCmd = commanderName(for: m.opponentCommanderCardIds).lowercased()
             return formatOK && (
                 m.deckName.lowercased().contains(q)
                 || m.opponentName.lowercased().contains(q)
                 || m.format.lowercased().contains(q)
                 || m.notes.lowercased().contains(q)
+                || pCmd.contains(q)
+                || oCmd.contains(q)
             )
         }
     }
@@ -667,12 +734,53 @@ private struct MatchesTabView: View {
                 Divider()
 
                 List(filteredMatches, selection: $selectedMatchId) { match in
-                    HStack(spacing: 10) {
+                    let isBrawl = isBrawlFormat(match.format)
+                    HStack(alignment: .center, spacing: 10) {
                         ResultBadge(result: match.result)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text("\(match.deckName) vs \(match.opponentName)")
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
+
+                            if isBrawl {
+                                let pCmdIds = playerCommanderIds(for: match)
+                                let oCmdIds = match.opponentCommanderCardIds
+                                let pCmdName = commanderName(for: pCmdIds)
+                                let oCmdName = commanderName(for: oCmdIds)
+                                let pColors = playerColors(for: match)
+                                let oColors = opponentColors(for: match)
+
+                                HStack(spacing: 6) {
+                                    HStack(spacing: 4) {
+                                        if !pColors.isEmpty {
+                                            ManaPipsView(colors: pColors)
+                                        }
+                                        Image(systemName: "crown.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.orange)
+                                        Text(pCmdName.isEmpty ? "Unknown Commander" : pCmdName)
+                                            .font(.caption.weight(.medium))
+                                            .lineLimit(1)
+                                    }
+
+                                    Text("vs")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "crown.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.orange)
+                                        Text(oCmdName.isEmpty ? "Unknown Commander" : oCmdName)
+                                            .font(.caption.weight(.medium))
+                                            .lineLimit(1)
+                                        if !oColors.isEmpty {
+                                            ManaPipsView(colors: oColors)
+                                        }
+                                    }
+                                }
+                            }
+
                             HStack(spacing: 8) {
                                 Text(match.format)
                                 if let onPlay = match.onPlay {
@@ -685,13 +793,27 @@ private struct MatchesTabView: View {
                             .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        ManaPipsView(colors: match.opponentColors)
+                        if !isBrawl {
+                            ManaPipsView(colors: match.opponentColors)
+                        }
                     }
                     .padding(.vertical, 3)
                     .tag(match.id)
                 }
             }
-            .frame(minWidth: 420)
+            .frame(minWidth: 460)
+            .task(id: "\(store.matches.count)-\(store.decksById.count)-\(store.cardDBStatus)") {
+                let ids = allBrawlCommanderIds.filter { commanderCardMap[$0] == nil }
+                guard !ids.isEmpty else { return }
+                let resolved = await store.resolveCards(forCardIds: ids)
+                var updated = commanderCardMap
+                for item in resolved {
+                    if let info = item.cardInfo {
+                        updated[item.grpId] = info
+                    }
+                }
+                commanderCardMap = updated
+            }
 
             // Match Inspector
             if let match = selectedMatch {
