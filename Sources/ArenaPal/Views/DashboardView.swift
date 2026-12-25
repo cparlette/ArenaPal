@@ -624,6 +624,8 @@ private struct MatchesTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var searchText = ""
     @State private var selectedFormat = "All"
+    @State private var filterByDay = false
+    @State private var selectedDay = Calendar.current.startOfDay(for: Date())
     @State private var selectedMatchId: String?
     @State private var commanderCardMap: [Int: CardInfo] = [:]
 
@@ -695,20 +697,27 @@ private struct MatchesTabView: View {
     }
 
     private var filteredMatches: [MatchRecord] {
-        store.matches.filter { m in
+        let cal = Calendar.current
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.matches.filter { m in
             let formatOK = selectedFormat == "All" || m.format == selectedFormat
-            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if q.isEmpty { return formatOK }
+            let dayOK = !filterByDay || cal.isDate(m.startedAt, inSameDayAs: selectedDay)
+            guard formatOK && dayOK else { return false }
+            if q.isEmpty { return true }
             let pCmd = commanderName(for: playerCommanderIds(for: m)).lowercased()
             let oCmd = commanderName(for: m.opponentCommanderCardIds).lowercased()
-            return formatOK && (
-                m.deckName.lowercased().contains(q)
+            return m.deckName.lowercased().contains(q)
                 || m.opponentName.lowercased().contains(q)
                 || m.format.lowercased().contains(q)
                 || m.notes.lowercased().contains(q)
                 || pCmd.contains(q)
                 || oCmd.contains(q)
-            )
+        }
+    }
+
+    private func stepSelectedDay(by days: Int) {
+        if let next = Calendar.current.date(byAdding: .day, value: days, to: selectedDay) {
+            selectedDay = next
         }
     }
 
@@ -719,15 +728,66 @@ private struct MatchesTabView: View {
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
-                HStack {
-                    TextField("Search matches, decks, opponents...", text: $searchText)
-                        .textFieldStyle(.roundedBorder)
-                    Picker("Format", selection: $selectedFormat) {
-                        ForEach(availableFormats, id: \.self) { fmt in
-                            Text(fmt).tag(fmt)
+                VStack(spacing: 8) {
+                    HStack {
+                        TextField("Search matches, decks, opponents...", text: $searchText)
+                            .textFieldStyle(.roundedBorder)
+                        Picker("Format", selection: $selectedFormat) {
+                            ForEach(availableFormats, id: \.self) { fmt in
+                                Text(fmt).tag(fmt)
+                            }
                         }
+                        .frame(width: 150)
                     }
-                    .frame(width: 150)
+
+                    HStack(spacing: 8) {
+                        Toggle("Filter by day", isOn: $filterByDay)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+
+                        if filterByDay {
+                            Button {
+                                stepSelectedDay(by: -1)
+                            } label: {
+                                Image(systemName: "chevron.left")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Previous day")
+
+                            DatePicker(
+                                "Day",
+                                selection: $selectedDay,
+                                displayedComponents: .date
+                            )
+                            .labelsHidden()
+                            .datePickerStyle(.compact)
+                            .controlSize(.small)
+
+                            Button {
+                                stepSelectedDay(by: 1)
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("Next day")
+
+                            Button("Clear") {
+                                filterByDay = false
+                            }
+                            .font(.caption)
+                            .buttonStyle(.link)
+                        }
+
+                        Spacer()
+
+                        Text("\(filteredMatches.count) \(filteredMatches.count == 1 ? "match" : "matches")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(12)
 
