@@ -611,8 +611,8 @@ private struct OverviewTabView: View {
                             Text("Games").frame(width: 50, alignment: .trailing)
                             Text("Record").frame(width: 75, alignment: .leading)
                             Text("Win %").frame(width: 65, alignment: .trailing)
-                            Text("On Play").frame(width: 70, alignment: .trailing)
-                            Text("On Draw").frame(width: 70, alignment: .trailing)
+                            Text("On Play").frame(width: 96, alignment: .trailing)
+                            Text("On Draw").frame(width: 96, alignment: .trailing)
                             Spacer()
                             Text("Time Played").frame(width: 90, alignment: .trailing)
                         }
@@ -620,6 +620,8 @@ private struct OverviewTabView: View {
                         .foregroundStyle(.secondary)
 
                         ForEach(daily.reversed().prefix(14)) { item in
+                            let playTotal = item.playWins + item.playLosses
+                            let drawTotal = item.drawWins + item.drawLosses
                             HStack {
                                 Text(item.day.formatted(date: .abbreviated, time: .omitted))
                                     .frame(width: 110, alignment: .leading)
@@ -634,14 +636,14 @@ private struct OverviewTabView: View {
                                     .monospacedDigit()
                                     .foregroundStyle(item.winRate >= 0.5 ? .green : .secondary)
                                     .frame(width: 65, alignment: .trailing)
-                                Text(FormatHelpers.optionalPercent(item.playWinRate))
+                                Text(playTotal > 0 ? "\(FormatHelpers.optionalPercent(item.playWinRate)) (\(playTotal))" : "—")
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 70, alignment: .trailing)
-                                Text(FormatHelpers.optionalPercent(item.drawWinRate))
+                                    .frame(width: 96, alignment: .trailing)
+                                Text(drawTotal > 0 ? "\(FormatHelpers.optionalPercent(item.drawWinRate)) (\(drawTotal))" : "—")
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 70, alignment: .trailing)
+                                    .frame(width: 96, alignment: .trailing)
                                 Spacer()
                                 Text(formatTotalHours(item.totalDurationSeconds))
                                     .monospacedDigit()
