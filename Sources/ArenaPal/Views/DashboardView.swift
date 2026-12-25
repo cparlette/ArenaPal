@@ -389,9 +389,14 @@ private struct OverviewTabView: View {
 
     private func dailyHoverTooltip(for item: DailyMatchStats, hint: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(item.day.formatted(.dateTime.month(.abbreviated).day().year()))
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.primary)
+            HStack(spacing: 6) {
+                Text(item.day.formatted(.dateTime.month(.abbreviated).day().year()))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text("\(item.totalMatches) \(item.totalMatches == 1 ? "game" : "games")")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
             HStack(spacing: 8) {
                 Text("\(item.wins)W")
                     .font(.caption2.monospacedDigit().weight(.semibold))
@@ -603,6 +608,7 @@ private struct OverviewTabView: View {
                     VStack(spacing: 4) {
                         HStack {
                             Text("Date").frame(width: 110, alignment: .leading)
+                            Text("Games").frame(width: 50, alignment: .trailing)
                             Text("Record").frame(width: 75, alignment: .leading)
                             Text("Win %").frame(width: 65, alignment: .trailing)
                             Text("On Play").frame(width: 70, alignment: .trailing)
@@ -617,6 +623,10 @@ private struct OverviewTabView: View {
                             HStack {
                                 Text(item.day.formatted(date: .abbreviated, time: .omitted))
                                     .frame(width: 110, alignment: .leading)
+                                Text("\(item.totalMatches)")
+                                    .monospacedDigit()
+                                    .foregroundStyle(.primary)
+                                    .frame(width: 50, alignment: .trailing)
                                 Text("\(item.wins)W - \(item.losses)L")
                                     .monospacedDigit()
                                     .frame(width: 75, alignment: .leading)
