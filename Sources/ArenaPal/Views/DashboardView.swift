@@ -2834,23 +2834,28 @@ private struct OpposingCommandersTabView: View {
                                     .lineLimit(1)
                             }
                         }
+                        .width(min: 200, ideal: 280)
                         TableColumn("Matches") { item in
                             Text("\(item.totalMatches)")
                                 .monospacedDigit()
                         }
+                        .width(min: 52, ideal: 58, max: 72)
                         TableColumn("Record") { item in
                             Text("\(item.wins)W - \(item.losses)L")
                                 .monospacedDigit()
                         }
+                        .width(min: 62, ideal: 68, max: 85)
                         TableColumn("Win %") { item in
                             Text(item.totalDecided > 0 ? FormatHelpers.percent(item.winRate) : "—")
                                 .monospacedDigit()
                                 .foregroundStyle(item.winRate >= 0.5 ? .green : .secondary)
                         }
+                        .width(min: 54, ideal: 60, max: 76)
                         TableColumn("Opponents") { item in
                             Text("\(item.uniqueOpponents)")
                                 .monospacedDigit()
                         }
+                        .width(min: 62, ideal: 68, max: 84)
                     }
                 }
             }
