@@ -673,7 +673,7 @@ public final class MTGALogParser {
                     }
                 }
 
-                guard ownerSeat == current.opponentSeatId, !isHidden else { continue }
+                guard ownerSeat == current.opponentSeatId, !isHidden, !isAbilityObject else { continue }
 
                 let isInCommandZone = zoneId.map { commandZoneIds.contains($0) } ?? false
                 let isCommanderFlag = (obj["isCommander"] as? Bool) == true

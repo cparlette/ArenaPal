@@ -139,4 +139,23 @@ final class MTGALogParserTests: XCTestCase {
         XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 1 && $0.kind == .lifeChange && $0.detail == "20 → 19" && $0.actorSeatId == 2 }))
         XCTAssertTrue(turnEvents.contains(where: { $0.turnNumber == 2 && $0.kind == .played && $0.grpId == 91612 && $0.actorSeatId == 2 && $0.activePlayerSeatId == 2 }))
     }
+
+    func testIgnoresAbilityObjectsForOpponentSeenCards() {
+        let parser = MTGALogParser()
+        let logChunk = """
+        [UnityCrossThreadLogger]{"authenticateResponse":{"clientId":"user-me","screenName":"Hero#1111"}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_Playing","gameRoomConfig":{"matchId":"ability-match-1","eventId":"Play_Brawl_Historic","reservedPlayers":[{"userId":"user-me","playerName":"Hero#1111","systemSeatId":1,"teamId":1,"eventId":"Play_Brawl_Historic"},{"userId":"user-opp","playerName":"XxTiredDefeatedxX","systemSeatId":2,"teamId":2,"eventId":"Play_Brawl_Historic"}]}}}}
+        [UnityCrossThreadLogger]{"greToClientEvent":{"greToClientMessages":[{"type":"GREMessageType_GameStateMessage","systemSeatIds":[1],"gameStateMessage":{"zones":[{"zoneId":21,"type":"ZoneType_Battlefield","ownerSeatId":2},{"zoneId":22,"type":"ZoneType_Stack","ownerSeatId":2}],"gameObjects":[{"instanceId":301,"grpId":75865,"type":"GameObjectType_Card","ownerSeatId":2,"zoneId":21,"visibility":"Public"},{"instanceId":302,"grpId":76575,"type":"GameObjectType_Ability","ownerSeatId":2,"zoneId":22,"visibility":"Public"}]}}]}}
+        [UnityCrossThreadLogger]{"matchGameRoomStateChangedEvent":{"gameRoomInfo":{"stateType":"MatchGameRoomStateType_MatchCompleted","gameRoomConfig":{"matchId":"ability-match-1"},"finalMatchResult":{"matchId":"ability-match-1","winningTeamId":1,"resultList":[{"scope":"MatchScope_Match","winningTeamId":1}]}}}}
+        """
+
+        let events = parser.feed(text: logChunk)
+        let completed = events.compactMap { event -> MatchRecord? in
+            if case .matchCompleted(let match) = event { return match }
+            return nil
+        }
+        XCTAssertEqual(completed.count, 1)
+        XCTAssertEqual(completed[0].opponentSeenCardIds, [75865])
+        XCTAssertFalse(completed[0].opponentSeenCardIds.contains(76575))
+    }
 }
