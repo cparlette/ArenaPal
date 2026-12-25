@@ -2362,6 +2362,18 @@ private struct OpponentsTabView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .popover(
+                                isPresented: Binding(
+                                    get: { selectedMatchForDetail?.id == m.id },
+                                    set: { if !$0 { selectedMatchForDetail = nil } }
+                                ),
+                                arrowEdge: .leading
+                            ) {
+                                MatchDetailInspectorView(store: store, match: m) {
+                                    selectedMatchForDetail = nil
+                                }
+                                .frame(width: 440, height: 520)
+                            }
                             .contextMenu {
                                 if !summary.decks.isEmpty {
                                     Menu("Assign to Opponent Deck") {
@@ -2397,6 +2409,7 @@ private struct OpponentsTabView: View {
                     tagsDraft = summary.opponent.tags.joined(separator: ", ")
                     selectedOppDeckId = nil
                     editingDeckId = nil
+                    selectedMatchForDetail = nil
                 }
                 .task(id: "\(summary.id)-\(summary.decks.map { "\($0.id):\($0.deck.commanderCardIds.count):\($0.deck.seenCardIds.count)" }.joined(separator: ","))") {
                     var resolvedCmd: [String: [ResolvedSeenCard]] = [:]
@@ -2407,12 +2420,6 @@ private struct OpponentsTabView: View {
                     }
                     resolvedCommanders = resolvedCmd
                     resolvedDeckCards = resolved
-                }
-                .sheet(item: $selectedMatchForDetail) { match in
-                    MatchDetailInspectorView(store: store, match: match) {
-                        selectedMatchForDetail = nil
-                    }
-                    .frame(minWidth: 440, minHeight: 500)
                 }
             } else {
                 Text("Select an opponent to view their decks, scouting notes, and matchup history.")
