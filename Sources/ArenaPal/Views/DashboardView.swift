@@ -624,8 +624,9 @@ private struct MatchesTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var searchText = ""
     @State private var selectedFormat = "All"
-    @State private var filterByDay = false
-    @State private var selectedDay = Calendar.current.startOfDay(for: Date())
+    @State private var selectedDays: Set<Date> = []
+    @State private var showCalendarPicker = false
+    @State private var calendarMonth: Date = Date()
     @State private var selectedMatchId: String?
     @State private var commanderCardMap: [Int: CardInfo] = [:]
 
@@ -696,12 +697,27 @@ private struct MatchesTabView: View {
         return ids.sorted()
     }
 
+    private var matchDaySet: Set<Date> {
+        let cal = Calendar.current
+        return Set(store.matches.map { cal.startOfDay(for: $0.startedAt) })
+    }
+
+    private var selectedDaysLabel: String {
+        if selectedDays.isEmpty {
+            return "Filter by Day"
+        }
+        if selectedDays.count == 1, let only = selectedDays.first {
+            return only.formatted(date: .abbreviated, time: .omitted)
+        }
+        return "\(selectedDays.count) days selected"
+    }
+
     private var filteredMatches: [MatchRecord] {
         let cal = Calendar.current
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return store.matches.filter { m in
             let formatOK = selectedFormat == "All" || m.format == selectedFormat
-            let dayOK = !filterByDay || cal.isDate(m.startedAt, inSameDayAs: selectedDay)
+            let dayOK = selectedDays.isEmpty || selectedDays.contains(cal.startOfDay(for: m.startedAt))
             guard formatOK && dayOK else { return false }
             if q.isEmpty { return true }
             let pCmd = commanderName(for: playerCommanderIds(for: m)).lowercased()
@@ -712,12 +728,6 @@ private struct MatchesTabView: View {
                 || m.notes.lowercased().contains(q)
                 || pCmd.contains(q)
                 || oCmd.contains(q)
-        }
-    }
-
-    private func stepSelectedDay(by days: Int) {
-        if let next = Calendar.current.date(byAdding: .day, value: days, to: selectedDay) {
-            selectedDay = next
         }
     }
 
@@ -741,42 +751,29 @@ private struct MatchesTabView: View {
                     }
 
                     HStack(spacing: 8) {
-                        Toggle("Filter by day", isOn: $filterByDay)
-                            .toggleStyle(.checkbox)
-                            .font(.caption)
-
-                        if filterByDay {
-                            Button {
-                                stepSelectedDay(by: -1)
-                            } label: {
-                                Image(systemName: "chevron.left")
-                                    .font(.caption2.weight(.semibold))
+                        Button {
+                            showCalendarPicker.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "calendar")
+                                Text(selectedDaysLabel)
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help("Previous day")
-
-                            DatePicker(
-                                "Day",
-                                selection: $selectedDay,
-                                displayedComponents: .date
+                            .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(selectedDays.isEmpty ? nil : .accentColor)
+                        .popover(isPresented: $showCalendarPicker, arrowEdge: .bottom) {
+                            MultiDayCalendarView(
+                                selectedDays: $selectedDays,
+                                displayedMonth: $calendarMonth,
+                                daysWithMatches: matchDaySet
                             )
-                            .labelsHidden()
-                            .datePickerStyle(.compact)
-                            .controlSize(.small)
+                        }
 
-                            Button {
-                                stepSelectedDay(by: 1)
-                            } label: {
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.semibold))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .help("Next day")
-
+                        if !selectedDays.isEmpty {
                             Button("Clear") {
-                                filterByDay = false
+                                selectedDays.removeAll()
                             }
                             .font(.caption)
                             .buttonStyle(.link)
@@ -885,6 +882,147 @@ private struct MatchesTabView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+}
+
+private struct MultiDayCalendarView: View {
+    @Binding var selectedDays: Set<Date>
+    @Binding var displayedMonth: Date
+    let daysWithMatches: Set<Date>
+
+    private let calendar = Calendar.current
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 7)
+    private let weekdaySymbols = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]
+
+    private var monthTitle: String {
+        displayedMonth.formatted(.dateTime.month(.wide).year())
+    }
+
+    private var monthGridDays: [Date?] {
+        guard let monthInterval = calendar.dateInterval(of: .month, for: displayedMonth),
+              let dayRange = calendar.range(of: .day, in: .month, for: displayedMonth) else {
+            return []
+        }
+        let firstWeekday = calendar.component(.weekday, from: monthInterval.start) // 1 = Sun
+        let leadingEmpty = firstWeekday - 1
+        var cells: [Date?] = Array(repeating: nil, count: leadingEmpty)
+        for day in dayRange {
+            if let date = calendar.date(byAdding: .day, value: day - 1, to: monthInterval.start) {
+                cells.append(calendar.startOfDay(for: date))
+            }
+        }
+        return cells
+    }
+
+    private func shiftMonth(by value: Int) {
+        if let next = calendar.date(byAdding: .month, value: value, to: displayedMonth) {
+            displayedMonth = next
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button {
+                    shiftMonth(by: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Text(monthTitle)
+                    .font(.subheadline.weight(.semibold))
+
+                Spacer()
+
+                Button {
+                    shiftMonth(by: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+            }
+
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(weekdaySymbols, id: \.self) { symbol in
+                    Text(symbol)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(height: 18)
+                }
+
+                ForEach(Array(monthGridDays.enumerated()), id: \.offset) { _, date in
+                    if let date {
+                        let day = calendar.startOfDay(for: date)
+                        let isSelected = selectedDays.contains(day)
+                        let isToday = calendar.isDateInToday(day)
+                        let hasMatches = daysWithMatches.contains(day)
+
+                        Button {
+                            if isSelected {
+                                selectedDays.remove(day)
+                            } else {
+                                selectedDays.insert(day)
+                            }
+                        } label: {
+                            VStack(spacing: 1) {
+                                Text("\(calendar.component(.day, from: day))")
+                                    .font(.caption.monospacedDigit().weight(isSelected || isToday ? .semibold : .regular))
+                                    .foregroundStyle(isSelected ? .white : (isToday ? .accentColor : .primary))
+                                Circle()
+                                    .fill(hasMatches ? (isSelected ? Color.white.opacity(0.9) : Color.accentColor) : Color.clear)
+                                    .frame(width: 4, height: 4)
+                            }
+                            .frame(width: 30, height: 30)
+                            .background(
+                                Circle()
+                                    .fill(isSelected ? Color.accentColor : Color.clear)
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(isToday && !isSelected ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1)
+                            )
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Color.clear
+                            .frame(width: 30, height: 30)
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Button("Today") {
+                    let today = calendar.startOfDay(for: Date())
+                    displayedMonth = today
+                    selectedDays = [today]
+                }
+                .font(.caption)
+                .buttonStyle(.link)
+
+                Spacer()
+
+                if !selectedDays.isEmpty {
+                    Text("\(selectedDays.count) selected")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Button("Clear") {
+                        selectedDays.removeAll()
+                    }
+                    .font(.caption)
+                    .buttonStyle(.link)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 256)
     }
 }
 
