@@ -22,6 +22,9 @@ Native macOS match statistics dashboard, deck inspector, and local opponent trac
   - Automatic **deck version tracking** with added/removed card diffs; shows only the latest version by default with an expandable toggle for older history.
   - Clickable deck match history rows to inspect match details.
   - Fast loading and smooth scrolling via `LazyVStack` and lazy card/version resolution.
+- **Opposing Commanders View**:
+  - Dedicated **Commanders** tab grouping matches by opposing commander across all opponents (including partner pairs).
+  - Shows aggregate win rate, On Play / On Draw records, longest win/loss streaks with dates, unique opponent count, commander card art/rules text, and full match history with dismissible detail popovers.
 - **Opponent Tracker**:
   - Tracks opponent statistics and individual decks they play, named after their commander when available.
   - Filter to **repeat opponents** played more than once.
