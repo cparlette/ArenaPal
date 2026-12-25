@@ -30,6 +30,8 @@ struct DashboardView: View {
     var onRelaunchApp: (() -> Void)? = nil
 
     @State private var selectedTab: DashboardTab = .overview
+    @State private var selectedMatchDays: Set<Date> = []
+    @State private var matchCalendarMonth: Date = Date()
 
     var body: some View {
         NavigationSplitView {
@@ -62,9 +64,18 @@ struct DashboardView: View {
                 Group {
                     switch selectedTab {
                     case .overview:
-                        OverviewTabView(store: store)
+                        OverviewTabView(store: store) { day in
+                            let startOfDay = Calendar.current.startOfDay(for: day)
+                            selectedMatchDays = [startOfDay]
+                            matchCalendarMonth = startOfDay
+                            selectedTab = .matches
+                        }
                     case .matches:
-                        MatchesTabView(store: store)
+                        MatchesTabView(
+                            store: store,
+                            selectedDays: $selectedMatchDays,
+                            calendarMonth: $matchCalendarMonth
+                        )
                     case .decks:
                         DecksTabView(store: store)
                     case .opponents:
@@ -122,6 +133,7 @@ private enum DailyRangeFilter: String, CaseIterable, Identifiable {
 
 private struct OverviewTabView: View {
     @ObservedObject var store: TrackerStore
+    var onSelectDay: ((Date) -> Void)? = nil
     @State private var dailyRange: DailyRangeFilter = .fourteenDays
     @State private var hoveredDailyDay: Date?
     @State private var hoveredWinRateDay: Date?
@@ -323,7 +335,12 @@ private struct OverviewTabView: View {
         return "No active streak"
     }
 
-    private func dailyHoverOverlay(proxy: ChartProxy, items: [DailyMatchStats], hoveredDay: Binding<Date?>) -> some View {
+    private func dailyHoverOverlay(
+        proxy: ChartProxy,
+        items: [DailyMatchStats],
+        hoveredDay: Binding<Date?>,
+        onTapDay: ((Date) -> Void)? = nil
+    ) -> some View {
         GeometryReader { geometry in
             Rectangle()
                 .fill(.clear)
@@ -352,10 +369,25 @@ private struct OverviewTabView: View {
                         hoveredDay.wrappedValue = nil
                     }
                 }
+                .gesture(
+                    SpatialTapGesture().onEnded { value in
+                        guard let onTapDay, let plotFrame = proxy.plotFrame else { return }
+                        let origin = geometry[plotFrame].origin
+                        let plotX = value.location.x - origin.x
+                        guard plotX >= 0, plotX <= geometry[plotFrame].width,
+                              let date = proxy.value(atX: plotX, as: Date.self) else {
+                            return
+                        }
+                        let cal = Calendar.current
+                        if let match = items.first(where: { cal.isDate($0.day, inSameDayAs: date) }) {
+                            onTapDay(match.day)
+                        }
+                    }
+                )
         }
     }
 
-    private func dailyHoverTooltip(for item: DailyMatchStats) -> some View {
+    private func dailyHoverTooltip(for item: DailyMatchStats, hint: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(item.day.formatted(.dateTime.month(.abbreviated).day().year()))
                 .font(.caption2.weight(.semibold))
@@ -372,6 +404,11 @@ private struct OverviewTabView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+            }
+            if let hint {
+                Text(hint)
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
             }
         }
         .padding(.horizontal, 8)
@@ -461,7 +498,7 @@ private struct OverviewTabView: View {
                                             spacing: 6,
                                             overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
                                         ) {
-                                            dailyHoverTooltip(for: hovered)
+                                            dailyHoverTooltip(for: hovered, hint: "Click to view matches")
                                         }
                                 }
                             }
@@ -473,7 +510,12 @@ private struct OverviewTabView: View {
                                 AxisMarks(position: .leading)
                             }
                             .chartOverlay { proxy in
-                                dailyHoverOverlay(proxy: proxy, items: daily, hoveredDay: $hoveredDailyDay)
+                                dailyHoverOverlay(
+                                    proxy: proxy,
+                                    items: daily,
+                                    hoveredDay: $hoveredDailyDay,
+                                    onTapDay: onSelectDay
+                                )
                             }
                             .frame(height: 180)
                         }
@@ -630,12 +672,12 @@ private enum MatchResultFilter: String, CaseIterable, Identifiable {
 
 private struct MatchesTabView: View {
     @ObservedObject var store: TrackerStore
+    @Binding var selectedDays: Set<Date>
+    @Binding var calendarMonth: Date
     @State private var searchText = ""
     @State private var selectedFormat = "All"
     @State private var selectedResultFilter: MatchResultFilter = .all
-    @State private var selectedDays: Set<Date> = []
     @State private var showCalendarPicker = false
-    @State private var calendarMonth: Date = Date()
     @State private var selectedMatchId: String?
     @State private var commanderCardMap: [Int: CardInfo] = [:]
 
