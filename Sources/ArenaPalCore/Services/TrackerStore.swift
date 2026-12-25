@@ -62,7 +62,10 @@ public final class TrackerStore: ObservableObject {
     @Published public private(set) var opponents: [OpponentSummary] = []
     @Published public private(set) var localPlayerName: String = ""
     @Published public private(set) var databaseSizeText: String = "—"
-    @Published public var isMTGAFrontmostOrRunning: Bool = false
+    @Published public private(set) var backupSummaryText: String = "No backups yet"
+    @Published public private(set) var isMTGAFrontmostOrRunning: Bool = false
+
+    private var dailyBackupTask: Task<Void, Never>?
 
     @Published public var overlaySettings: OverlaySettings {
         didSet {
@@ -118,8 +121,52 @@ public final class TrackerStore: ObservableObject {
         await reloadCardDatabase()
         try? await database.backfillOpponentDecksIfNeeded()
         try? await database.backfillInitialDeckVersionsIfNeeded()
+        _ = try? await database.createDailyBackupIfNeeded()
         await refreshAll()
+        startDailyBackupScheduler()
         logWatcher.start(readExistingTail: true)
+    }
+
+    private func startDailyBackupScheduler() {
+        dailyBackupTask?.cancel()
+        dailyBackupTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_600_000_000_000) // check every hour
+                guard !Task.isCancelled, let self else { break }
+                if (try? await self.database.createDailyBackupIfNeeded()) != nil {
+                    await self.refreshBackupStatus()
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    public func createBackupNow() async -> String {
+        do {
+            if let url = try await database.createBackup(force: true) {
+                await refreshBackupStatus()
+                return "Backup saved: \(url.lastPathComponent)"
+            }
+            return "Backup skipped (in-memory database)."
+        } catch {
+            return "Backup failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func refreshBackupStatus() async {
+        let summary = await database.fetchBackupSummary()
+        if summary.backupCount == 0 {
+            backupSummaryText = "No backups yet"
+        } else {
+            let sizeText = ByteCountFormatter.string(fromByteCount: summary.totalSizeBytes, countStyle: .file)
+            let countLabel = summary.backupCount == 1 ? "1 backup" : "\(summary.backupCount) backups"
+            if let latest = summary.latestBackupDate {
+                let dateStr = latest.formatted(date: .abbreviated, time: .shortened)
+                backupSummaryText = "Last: \(dateStr) (\(countLabel), \(sizeText))"
+            } else {
+                backupSummaryText = "\(countLabel) (\(sizeText))"
+            }
+        }
     }
 
     public func reloadCardDatabase() async {
@@ -148,6 +195,7 @@ public final class TrackerStore: ObservableObject {
             opponents = try await database.fetchOpponentSummaries()
             let sizeBytes = await database.databaseFileSizeBytes()
             databaseSizeText = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
+            await refreshBackupStatus()
         } catch {
             // Keep prior state on transient read errors
         }

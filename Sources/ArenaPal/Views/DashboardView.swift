@@ -3098,6 +3098,7 @@ private struct SettingsTabView: View {
     @ObservedObject var store: TrackerStore
 
     @State private var importMessage = ""
+    @State private var backupMessage = ""
 
     var body: some View {
         Form {
@@ -3119,6 +3120,31 @@ private struct SettingsTabView: View {
                         }
                         .fixedSize()
                     }
+                }
+                LabeledContent("Daily Backups") {
+                    Text(store.backupSummaryText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), alignment: .leading)], alignment: .leading, spacing: 10) {
+                    Button("Back Up Now") {
+                        Task {
+                            backupMessage = await store.createBackupNow()
+                        }
+                    }
+                    .fixedSize()
+
+                    Button("Open Backups Folder") {
+                        let url = store.database.backupsDirectoryURL
+                        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(url)
+                    }
+                    .fixedSize()
+                }
+                if !backupMessage.isEmpty {
+                    Text(backupMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 

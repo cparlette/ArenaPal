@@ -410,4 +410,58 @@ final class DatabaseManagerTests: XCTestCase {
         XCTAssertEqual(deckB?.longestWinStreakInfo.length, 4)
         XCTAssertEqual(deckB?.longestLossStreakInfo.length, 1)
     }
+
+    func testDailyBackupCreatesValidSnapshotAndPrunesOldBackups() async throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("arenapal-backup-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let dbURL = tempDir.appendingPathComponent("arenapal.sqlite")
+        let db = try DatabaseManager(databaseURL: dbURL)
+
+        try await db.upsertMatch(MatchRecord(
+            id: "backup-m1",
+            format: "Brawl",
+            deckId: "d1",
+            deckName: "Test Deck",
+            opponentId: "o1",
+            opponentName: "Opp",
+            result: .win,
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        ))
+
+        let cal = Calendar(identifier: .gregorian)
+        let day1 = cal.date(from: DateComponents(year: 2026, month: 12, day: 20))!
+        let day2 = cal.date(from: DateComponents(year: 2026, month: 12, day: 21))!
+        let day3 = cal.date(from: DateComponents(year: 2026, month: 12, day: 22))!
+
+        // Creates backup for day1
+        let b1 = try await db.createBackup(force: false, keepCount: 2, date: day1)
+        XCTAssertNotNil(b1)
+
+        // Skips duplicate for day1 when force is false
+        let b1Again = try await db.createBackup(force: false, keepCount: 2, date: day1)
+        XCTAssertNil(b1Again)
+
+        // Verify backup is a valid readable SQLite database containing our match
+        if let b1 {
+            let restored = try DatabaseManager(databaseURL: b1)
+            let matches = try await restored.fetchMatches()
+            XCTAssertEqual(matches.count, 1)
+            XCTAssertEqual(matches[0].id, "backup-m1")
+        }
+
+        // Creating day2 and day3 with keepCount: 2 prunes day1
+        let b2 = try await db.createBackup(force: false, keepCount: 2, date: day2)
+        let b3 = try await db.createBackup(force: false, keepCount: 2, date: day3)
+        XCTAssertNotNil(b2)
+        XCTAssertNotNil(b3)
+
+        let summary = await db.fetchBackupSummary()
+        XCTAssertEqual(summary.backupCount, 2)
+        XCTAssertFalse(fm.fileExists(atPath: b1!.path))
+        XCTAssertTrue(fm.fileExists(atPath: b2!.path))
+        XCTAssertTrue(fm.fileExists(atPath: b3!.path))
+    }
 }

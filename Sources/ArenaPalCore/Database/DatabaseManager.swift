@@ -5,13 +5,37 @@ public enum DatabaseError: Error, LocalizedError {
     case openFailed(String)
     case prepareFailed(String)
     case stepFailed(String)
+    case backupFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .openFailed(let msg): return "Failed to open SQLite database: \(msg)"
         case .prepareFailed(let msg): return "SQLite prepare error: \(msg)"
         case .stepFailed(let msg): return "SQLite execution error: \(msg)"
+        case .backupFailed(let msg): return "SQLite backup error: \(msg)"
         }
+    }
+}
+
+public struct DatabaseBackupSummary: Equatable, Sendable {
+    public let backupsDirectoryURL: URL
+    public let backupCount: Int
+    public let totalSizeBytes: Int64
+    public let latestBackupDate: Date?
+    public let latestBackupURL: URL?
+
+    public init(
+        backupsDirectoryURL: URL,
+        backupCount: Int,
+        totalSizeBytes: Int64,
+        latestBackupDate: Date?,
+        latestBackupURL: URL?
+    ) {
+        self.backupsDirectoryURL = backupsDirectoryURL
+        self.backupCount = backupCount
+        self.totalSizeBytes = totalSizeBytes
+        self.latestBackupDate = latestBackupDate
+        self.latestBackupURL = latestBackupURL
     }
 }
 
@@ -1318,6 +1342,135 @@ public actor DatabaseManager {
             }
         }
         return total
+    }
+
+    public nonisolated var backupsDirectoryURL: URL {
+        URL(fileURLWithPath: databasePath)
+            .deletingLastPathComponent()
+            .appendingPathComponent("backups", isDirectory: true)
+    }
+
+    private static func backupDateString(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    private static func listBackupFiles(in directory: URL) -> [URL] {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        return urls
+            .filter { $0.lastPathComponent.hasPrefix("arenapal-backup-") && $0.pathExtension == "sqlite" }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    @discardableResult
+    public func createDailyBackupIfNeeded(keepCount: Int = 14) throws -> URL? {
+        try createBackup(force: false, keepCount: keepCount, date: Date())
+    }
+
+    @discardableResult
+    public func createBackup(force: Bool = false, keepCount: Int = 14, date: Date = Date()) throws -> URL? {
+        guard databasePath != ":memory:", let sourceDB = db else { return nil }
+        let fm = FileManager.default
+        let dir = backupsDirectoryURL
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let stamp = Self.backupDateString(for: date)
+        let destURL = dir.appendingPathComponent("arenapal-backup-\(stamp).sqlite")
+        if !force && fm.fileExists(atPath: destURL.path) {
+            pruneBackups(in: dir, keepCount: keepCount)
+            return nil
+        }
+
+        let tempURL = dir.appendingPathComponent("arenapal-backup-\(stamp)-\(UUID().uuidString).tmp")
+        defer { try? fm.removeItem(at: tempURL) }
+
+        var destDB: OpaquePointer?
+        let openRC = sqlite3_open_v2(
+            tempURL.path,
+            &destDB,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        )
+        guard openRC == SQLITE_OK, let destHandle = destDB else {
+            let msg = destDB.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "code \(openRC)"
+            if let destDB { sqlite3_close(destDB) }
+            throw DatabaseError.backupFailed("Failed to open backup file: \(msg)")
+        }
+        defer { sqlite3_close(destHandle) }
+
+        guard let backup = sqlite3_backup_init(destHandle, "main", sourceDB, "main") else {
+            let msg = String(cString: sqlite3_errmsg(destHandle))
+            throw DatabaseError.backupFailed("sqlite3_backup_init failed: \(msg)")
+        }
+
+        let stepRC = sqlite3_backup_step(backup, -1)
+        let finishRC = sqlite3_backup_finish(backup)
+        guard stepRC == SQLITE_DONE, finishRC == SQLITE_OK else {
+            let msg = String(cString: sqlite3_errmsg(destHandle))
+            throw DatabaseError.backupFailed("SQLite backup failed (step \(stepRC), finish \(finishRC)): \(msg)")
+        }
+
+        if fm.fileExists(atPath: destURL.path) {
+            try fm.removeItem(at: destURL)
+        }
+        try fm.moveItem(at: tempURL, to: destURL)
+        pruneBackups(in: dir, keepCount: keepCount)
+        return destURL
+    }
+
+    private func pruneBackups(in directory: URL, keepCount: Int) {
+        guard keepCount > 0 else { return }
+        let files = Self.listBackupFiles(in: directory)
+        guard files.count > keepCount else { return }
+        let fm = FileManager.default
+        for old in files.dropFirst(keepCount) {
+            try? fm.removeItem(at: old)
+        }
+    }
+
+    public func fetchBackupSummary() -> DatabaseBackupSummary {
+        guard databasePath != ":memory:" else {
+            return DatabaseBackupSummary(
+                backupsDirectoryURL: backupsDirectoryURL,
+                backupCount: 0,
+                totalSizeBytes: 0,
+                latestBackupDate: nil,
+                latestBackupURL: nil
+            )
+        }
+        let dir = backupsDirectoryURL
+        let files = Self.listBackupFiles(in: dir)
+        let fm = FileManager.default
+        var totalBytes: Int64 = 0
+        var latestDate: Date?
+        for url in files {
+            if let attrs = try? fm.attributesOfItem(atPath: url.path) {
+                if let size = attrs[.size] as? NSNumber {
+                    totalBytes += size.int64Value
+                }
+                if latestDate == nil, let modified = attrs[.modificationDate] as? Date {
+                    latestDate = modified
+                }
+            }
+        }
+        return DatabaseBackupSummary(
+            backupsDirectoryURL: dir,
+            backupCount: files.count,
+            totalSizeBytes: totalBytes,
+            latestBackupDate: latestDate,
+            latestBackupURL: files.first
+        )
     }
 
     private func readCardRow(_ stmt: OpaquePointer) -> CardInfo {

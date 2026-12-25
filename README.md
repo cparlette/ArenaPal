@@ -33,6 +33,7 @@ Native macOS match statistics dashboard, deck inspector, and local opponent trac
   - Renders mana costs and color identity pips as colored icons (sun, droplet, custom vector skull, flame, tree, diamond, snow, diagonal split hybrid symbols, and numeric generic mana).
 - **Settings & Update Awareness**:
   - Shows the local SQLite database path and current file size.
+  - **Built-in daily SQLite backups** saved to `~/Library/Application Support/ArenaPal/backups/` (keeping the last 14 daily snapshots), with **Back Up Now** and **Open Backups Folder** controls in Settings.
   - Detects when a newer `ArenaPal.app` build is available on disk and offers a one-click **Relaunch to Update** option.
 - **Local SQLite Database (`~/Library/Application Support/ArenaPal/arenapal.sqlite`)**: Stores matches, turn events, decks, deck versions, opponents, opponent decks, scouting notes/tags, and cached card metadata.
 - **MTGA Card Database + Scryfall Fallback**: Automatically discovers and reads MTGA's `Raw_CardDatabase_*.mtga` SQLite database and enriches missing card images and oracle rules text via Scryfall's `/cards/arena/{grpId}` endpoint.
