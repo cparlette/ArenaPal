@@ -718,6 +718,10 @@ private struct MatchesTabView: View {
     }
 
     private func playerColors(for match: MatchRecord) -> [ManaColor] {
+        let cmdColors = inferredColors(from: playerCommanderIds(for: match))
+        if !cmdColors.isEmpty {
+            return cmdColors
+        }
         if let deck = playerDeck(for: match), !deck.colors.isEmpty {
             return deck.colors
         }
@@ -725,24 +729,26 @@ private struct MatchesTabView: View {
            !summary.colors.isEmpty {
             return summary.colors
         }
-        return inferredColors(from: playerCommanderIds(for: match))
+        return []
     }
 
     private func opponentColors(for match: MatchRecord) -> [ManaColor] {
-        if !match.opponentColors.isEmpty {
-            return match.opponentColors
+        let cmdColors = inferredColors(from: match.opponentCommanderCardIds)
+        if !cmdColors.isEmpty {
+            return cmdColors
         }
-        return inferredColors(from: match.opponentCommanderCardIds)
+        return match.opponentColors
     }
 
     private func inferredColors(from cardIds: [Int]) -> [ManaColor] {
-        var colors: [ManaColor] = []
+        var found = Set<ManaColor>()
         for id in cardIds {
-            for c in commanderCardMap[id]?.colors ?? [] where !colors.contains(c) {
-                colors.append(c)
+            for c in commanderCardMap[id]?.colorIdentity ?? [] {
+                found.insert(c)
             }
         }
-        return colors
+        let order: [ManaColor] = [.white, .blue, .black, .red, .green]
+        return order.filter { found.contains($0) }
     }
 
     private func commanderName(for cardIds: [Int]) -> String {
@@ -2670,7 +2676,7 @@ private struct OpposingCommandersTabView: View {
             var bestLoss = StreakInfo.empty
 
             for cmdId in entry.ids {
-                for c in commanderCardMap[cmdId]?.colors ?? [] where !colors.contains(c) {
+                for c in commanderCardMap[cmdId]?.colorIdentity ?? [] where !colors.contains(c) {
                     colors.append(c)
                 }
             }

@@ -59,6 +59,67 @@ public struct CardInfo: Codable, Identifiable, Equatable, Sendable, Hashable {
         self.source = source
         self.updatedAt = updatedAt
     }
+
+    /// Full MTG color identity: card colors plus any colored mana symbols in its mana cost
+    /// and oracle/rules text (excluding reminder text inside parentheses).
+    public var colorIdentity: [ManaColor] {
+        var found = Set<ManaColor>()
+        for color in colors where color != .colorless {
+            found.insert(color)
+        }
+        Self.extractManaColors(from: manaCost, into: &found)
+        let strippedRules = Self.stripParentheticalText(rulesText)
+        Self.extractManaColors(from: strippedRules, into: &found)
+
+        let order: [ManaColor] = [.white, .blue, .black, .red, .green]
+        return order.filter { found.contains($0) }
+    }
+
+    private static func stripParentheticalText(_ text: String) -> String {
+        guard text.contains("(") else { return text }
+        var result = ""
+        result.reserveCapacity(text.count)
+        var depth = 0
+        for ch in text {
+            if ch == "(" {
+                depth += 1
+            } else if ch == ")" {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 {
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    private static func extractManaColors(from text: String, into found: inout Set<ManaColor>) {
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            if text[idx] == "{",
+               let end = text[idx...].firstIndex(of: "}") {
+                let rawToken = text[text.index(after: idx)..<end].uppercased()
+                // Ignore "O" prefix used in MTGA OldSchoolManaText (e.g. "{oW}") and split hybrid/Phyrexian tokens.
+                let normalized = rawToken.replacingOccurrences(of: "(", with: "").replacingOccurrences(of: ")", with: "")
+                let parts = normalized.split(separator: "/")
+                for part in parts {
+                    let cleaned = part.hasPrefix("O") && part.count == 2 ? String(part.dropFirst()) : String(part)
+                    if cleaned.count == 1, let ch = cleaned.first {
+                        switch ch {
+                        case "W": found.insert(.white)
+                        case "U": found.insert(.blue)
+                        case "B": found.insert(.black)
+                        case "R": found.insert(.red)
+                        case "G": found.insert(.green)
+                        default: break
+                        }
+                    }
+                }
+                idx = text.index(after: end)
+            } else {
+                idx = text.index(after: idx)
+            }
+        }
+    }
 }
 
 public struct CardCount: Codable, Identifiable, Equatable, Sendable, Hashable {

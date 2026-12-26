@@ -464,4 +464,39 @@ final class DatabaseManagerTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: b2!.path))
         XCTAssertTrue(fm.fileExists(atPath: b3!.path))
     }
+
+    func testCardColorIdentityIncludesRulesTextAndExcludesReminderText() {
+        let heiBai = CardInfo(
+            grpId: 98284,
+            name: "Hei Bai, Forest Guardian",
+            manaCost: "{3}{G}",
+            cmc: 4,
+            colors: [.green],
+            typeLine: "Legendary Creature — Spirit Bear",
+            rulesText: "{W}{U}{B}{R}{G}, {T}: Create a 1/1 Spirit token."
+        )
+        XCTAssertEqual(heiBai.colorIdentity, [.white, .blue, .black, .red, .green])
+
+        let extortCard = CardInfo(
+            grpId: 10001,
+            name: "Tithe Drinker Test",
+            manaCost: "{1}{W}",
+            cmc: 2,
+            colors: [.white],
+            typeLine: "Creature — Cleric",
+            rulesText: "Extort ({W/B} can be paid with either {W} or {B}.)"
+        )
+        XCTAssertEqual(extortCard.colorIdentity, [.white])
+
+        let mtgaSyntaxCard = CardInfo(
+            grpId: 10002,
+            name: "Kenrith Style",
+            manaCost: "{4}{W}",
+            cmc: 5,
+            colors: [.white],
+            typeLine: "Legendary Creature",
+            rulesText: "{oU}: Draw a card. {oR}: Gain haste."
+        )
+        XCTAssertEqual(mtgaSyntaxCard.colorIdentity, [.white, .blue, .red])
+    }
 }
