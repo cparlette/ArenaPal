@@ -29,6 +29,10 @@ public enum ArenaPaths {
         appSupportDirectory.appendingPathComponent("arenapal.sqlite")
     }
 
+    public static var defaultLogArchiveDirectoryURL: URL {
+        appSupportDirectory.appendingPathComponent("logs", isDirectory: true)
+    }
+
     public static func discoverMTGACardDatabases() -> [URL] {
         let candidates = [defaultMTGARawDownloadsURL, fallbackAppBundleRawURL, epicGamesRawURL]
         var results: [URL] = []

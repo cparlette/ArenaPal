@@ -63,6 +63,7 @@ public final class TrackerStore: ObservableObject {
     @Published public private(set) var localPlayerName: String = ""
     @Published public private(set) var databaseSizeText: String = "—"
     @Published public private(set) var backupSummaryText: String = "No backups yet"
+    @Published public private(set) var logArchiveSummaryText: String = "No archived logs yet"
     @Published public private(set) var isMTGAFrontmostOrRunning: Bool = false
 
     private var dailyBackupTask: Task<Void, Never>?
@@ -169,6 +170,21 @@ public final class TrackerStore: ObservableObject {
         }
     }
 
+    public func refreshLogArchiveStatus() {
+        let summary = logWatcher.fetchArchiveSummary()
+        if summary.fileCount == 0 {
+            logArchiveSummaryText = "No archived logs yet"
+        } else {
+            let sizeText = ByteCountFormatter.string(fromByteCount: summary.totalSizeBytes, countStyle: .file)
+            let countLabel = summary.fileCount == 1 ? "1 file" : "\(summary.fileCount) files"
+            logArchiveSummaryText = "\(countLabel), \(sizeText)"
+        }
+    }
+
+    public var logArchiveDirectoryURL: URL {
+        ArenaPaths.defaultLogArchiveDirectoryURL
+    }
+
     public func reloadCardDatabase() async {
         let customURL = overlaySettings.customCardDBPath.isEmpty ? nil : URL(fileURLWithPath: overlaySettings.customCardDBPath)
         _ = await cardService.preloadFromMTGAIfAvailable(customURL: customURL)
@@ -196,6 +212,7 @@ public final class TrackerStore: ObservableObject {
             let sizeBytes = await database.databaseFileSizeBytes()
             databaseSizeText = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
             await refreshBackupStatus()
+            refreshLogArchiveStatus()
         } catch {
             // Keep prior state on transient read errors
         }

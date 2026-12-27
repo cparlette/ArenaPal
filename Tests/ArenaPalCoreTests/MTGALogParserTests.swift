@@ -158,4 +158,44 @@ final class MTGALogParserTests: XCTestCase {
         XCTAssertEqual(completed[0].opponentSeenCardIds, [75865])
         XCTAssertFalse(completed[0].opponentSeenCardIds.contains(76575))
     }
+
+    func testLogArchiverAppendsDeduplicatesAndMarksRotation() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("arenapal-logarchive-test-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let sourceURL = tempDir.appendingPathComponent("Player.log")
+        let archiveDir = tempDir.appendingPathComponent("logs", isDirectory: true)
+        let cal = Calendar(identifier: .gregorian)
+        let testDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 27, hour: 12))!
+
+        let firstChunk = Data("line1\nline2\n".utf8)
+        try firstChunk.write(to: sourceURL)
+
+        let archiver = LogArchiver(archiveDirectoryURL: archiveDir)
+        archiver.archiveBytes(firstChunk, from: sourceURL, chunkStartOffset: 0, date: testDate)
+
+        // Re-feeding overlapping bytes from the same session should deduplicate
+        let combined = Data("line1\nline2\nline3\n".utf8)
+        try combined.write(to: sourceURL)
+        archiver.archiveBytes(combined, from: sourceURL, chunkStartOffset: 0, date: testDate)
+
+        // Rotation writes a boundary marker and clears dedup state
+        archiver.recordRotation(reason: "Player.log rotated", date: testDate)
+        let nextSession = Data("newsession1\n".utf8)
+        try nextSession.write(to: sourceURL)
+        archiver.archiveBytes(nextSession, from: sourceURL, chunkStartOffset: 0, date: testDate)
+
+        let archiveFile = archiveDir.appendingPathComponent("Player-2026-12-27.log")
+        let archivedText = try String(contentsOf: archiveFile, encoding: .utf8)
+        XCTAssertTrue(archivedText.hasPrefix("line1\nline2\nline3\n"))
+        XCTAssertTrue(archivedText.contains("ArenaPal: Player.log rotated"))
+        XCTAssertTrue(archivedText.hasSuffix("newsession1\n"))
+        XCTAssertEqual(archivedText.components(separatedBy: "line1").count - 1, 1)
+
+        let summary = archiver.fetchSummary()
+        XCTAssertEqual(summary.fileCount, 1)
+        XCTAssertGreaterThan(summary.totalSizeBytes, 0)
+    }
 }

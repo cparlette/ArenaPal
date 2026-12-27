@@ -3164,6 +3164,19 @@ private struct SettingsTabView: View {
                     Text(store.watcherStatus.label)
                         .foregroundStyle(.secondary)
                 }
+                LabeledContent("Raw Log Archive") {
+                    HStack(spacing: 8) {
+                        Text(store.logArchiveSummaryText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Open Logs Folder") {
+                            let url = store.logArchiveDirectoryURL
+                            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                            NSWorkspace.shared.open(url)
+                        }
+                        .fixedSize()
+                    }
+                }
                 LabeledContent("Log Path") {
                     HStack(spacing: 8) {
                         Text(store.overlaySettings.customLogPath.isEmpty ? ArenaPaths.defaultPlayerLogURL.path : store.overlaySettings.customLogPath)
