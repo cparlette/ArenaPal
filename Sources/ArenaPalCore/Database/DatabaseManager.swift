@@ -223,6 +223,14 @@ public actor DatabaseManager {
                OR lower(event_id) LIKE '%trad%');
         """
         try executeRaw(db: db, sql: competitiveBrawlSQL)
+
+        // Treat incomplete matches as draws going forward
+        let incompleteToDrawSQL = """
+        UPDATE matches
+        SET result = 'draw'
+        WHERE result = 'incomplete';
+        """
+        try executeRaw(db: db, sql: incompleteToDrawSQL)
     }
 
     private static func executeRaw(db: OpaquePointer, sql: String) throws {

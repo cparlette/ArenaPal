@@ -413,8 +413,7 @@ public final class MTGALogParser {
         if let winningTeamId {
             outcome = (winningTeamId == matchState.localTeamId) ? .win : .loss
         } else {
-            let reason = ((finalResult["winningReason"] as? String) ?? "").lowercased()
-            outcome = reason.contains("draw") ? .draw : .incomplete
+            outcome = .draw
         }
 
         if localGamesWon == 0 && oppGamesWon == 0 {
