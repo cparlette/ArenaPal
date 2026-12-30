@@ -1348,6 +1348,7 @@ private struct DeckCardGroup: Identifiable {
 private struct DecksTabView: View {
     @ObservedObject var store: TrackerStore
     @State private var searchText = ""
+    @State private var showAllDecks = false
     @State private var selectedDeckId: String?
     @State private var selectedVersionId: String?
     @State private var isVersionHistoryExpanded = false
@@ -1363,12 +1364,22 @@ private struct DecksTabView: View {
     @State private var enrichingCardIds: Set<Int> = []
     @State private var selectedMatchForDetail: MatchRecord?
 
+    private var playedDecksCount: Int {
+        store.deckSummaries.filter { $0.totalDecided > 0 || $0.lastPlayedAt != nil }.count
+    }
+
+    private var hiddenUnplayedCount: Int {
+        max(0, store.deckSummaries.count - playedDecksCount)
+    }
+
     private var filteredDecks: [DeckSummary] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return store.deckSummaries }
-        return store.deckSummaries.filter {
-            $0.name.lowercased().contains(q)
-            || $0.format.lowercased().contains(q)
+        return store.deckSummaries.filter { deck in
+            let playedOK = showAllDecks || deck.totalDecided > 0 || deck.lastPlayedAt != nil
+            guard playedOK else { return false }
+            if q.isEmpty { return true }
+            return deck.name.lowercased().contains(q)
+                || deck.format.lowercased().contains(q)
         }
     }
 
@@ -1379,12 +1390,25 @@ private struct DecksTabView: View {
     var body: some View {
         HSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                VStack(alignment: .leading, spacing: 8) {
                     TextField("Search decks, format...", text: $searchText)
                         .textFieldStyle(.roundedBorder)
-                    Text("\(filteredDecks.count) decks")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+
+                    HStack {
+                        Toggle("Show all decks", isOn: $showAllDecks)
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+                        Spacer()
+                        if !showAllDecks && hiddenUnplayedCount > 0 {
+                            Text("\(filteredDecks.count) decks (\(hiddenUnplayedCount) hidden)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("\(filteredDecks.count) \(filteredDecks.count == 1 ? "deck" : "decks")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 .padding(12)
 
