@@ -60,6 +60,8 @@ public final class TrackerStore: ObservableObject {
     @Published public private(set) var deckVersionsByDeckId: [String: [DeckVersionRecord]] = [:]
     @Published public private(set) var deckSummaries: [DeckSummary] = []
     @Published public private(set) var opponents: [OpponentSummary] = []
+    @Published public private(set) var commanderCardCache: [Int: CardInfo] = [:]
+    @Published public private(set) var isLoadingCommanders: Bool = false
     @Published public private(set) var localPlayerName: String = ""
     @Published public private(set) var databaseSizeText: String = "—"
     @Published public private(set) var backupSummaryText: String = "No backups yet"
@@ -213,6 +215,7 @@ public final class TrackerStore: ObservableObject {
             databaseSizeText = ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file)
             await refreshBackupStatus()
             refreshLogArchiveStatus()
+            await preloadCommanderCards()
         } catch {
             // Keep prior state on transient read errors
         }
@@ -369,6 +372,45 @@ public final class TrackerStore: ObservableObject {
     public func assignMatch(_ matchId: String, toOpponentDeckId deckId: String) async {
         try? await database.assignMatch(matchId, toOpponentDeckId: deckId)
         await refreshAll()
+    }
+
+    public func preloadCommanderCards() async {
+        var ids = Set<Int>()
+        for match in matches where !match.opponentCommanderCardIds.isEmpty {
+            ids.formUnion(match.opponentCommanderCardIds)
+        }
+        for deck in decksById.values {
+            for entry in deck.commandZone {
+                ids.insert(entry.grpId)
+            }
+        }
+        let missing = ids.filter { commanderCardCache[$0] == nil }.sorted()
+        guard !missing.isEmpty else { return }
+
+        // Pass 1: instant local memory/SQLite cache lookup so UI updates immediately
+        var updated = commanderCardCache
+        var stillMissing: [Int] = []
+        for id in missing {
+            if let cached = await cardService.getCachedCard(id) {
+                updated[id] = cached
+            } else {
+                stillMissing.append(id)
+            }
+        }
+        if updated.count != commanderCardCache.count {
+            commanderCardCache = updated
+        }
+
+        // Pass 2: resolve remaining uncached IDs (MTGA raw DB / Scryfall fallback)
+        guard !stillMissing.isEmpty else { return }
+        isLoadingCommanders = true
+        defer { isLoadingCommanders = false }
+        for id in stillMissing {
+            if let resolved = await cardService.resolveCard(id) {
+                updated[id] = resolved
+            }
+        }
+        commanderCardCache = updated
     }
 
     public func resolveCards(forCardIds cardIds: [Int]) async -> [ResolvedSeenCard] {

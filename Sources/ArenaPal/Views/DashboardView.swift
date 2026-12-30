@@ -695,7 +695,6 @@ private struct MatchesTabView: View {
     @State private var selectedResultFilter: MatchResultFilter = .all
     @State private var showCalendarPicker = false
     @State private var selectedMatchId: String?
-    @State private var commanderCardMap: [Int: CardInfo] = [:]
 
     private var availableFormats: [String] {
         let formats = Set(store.matches.map { $0.format }.filter { !$0.isEmpty })
@@ -743,7 +742,7 @@ private struct MatchesTabView: View {
     private func inferredColors(from cardIds: [Int]) -> [ManaColor] {
         var found = Set<ManaColor>()
         for id in cardIds {
-            for c in commanderCardMap[id]?.colorIdentity ?? [] {
+            for c in store.commanderCardCache[id]?.colorIdentity ?? [] {
                 found.insert(c)
             }
         }
@@ -753,7 +752,7 @@ private struct MatchesTabView: View {
 
     private func commanderName(for cardIds: [Int]) -> String {
         let names = cardIds.compactMap { id -> String? in
-            if let name = commanderCardMap[id]?.name, !name.isEmpty {
+            if let name = store.commanderCardCache[id]?.name, !name.isEmpty {
                 return name
             }
             return nil
@@ -948,18 +947,6 @@ private struct MatchesTabView: View {
                 }
             }
             .frame(minWidth: 460)
-            .task(id: "\(store.matches.count)-\(store.decksById.count)-\(store.cardDBStatus)") {
-                let ids = allBrawlCommanderIds.filter { commanderCardMap[$0] == nil }
-                guard !ids.isEmpty else { return }
-                let resolved = await store.resolveCards(forCardIds: ids)
-                var updated = commanderCardMap
-                for item in resolved {
-                    if let info = item.cardInfo {
-                        updated[item.grpId] = info
-                    }
-                }
-                commanderCardMap = updated
-            }
 
             // Match Inspector
             if let match = selectedMatch {
@@ -2656,7 +2643,6 @@ private struct OpposingCommandersTabView: View {
     @State private var onlyMultipleMatches = false
     @State private var selectedCommanderId: String?
     @State private var selectedMatchForDetail: MatchRecord?
-    @State private var commanderCardMap: [Int: CardInfo] = [:]
     @State private var enrichedSelectedCards: [ResolvedSeenCard] = []
 
     private var allCommanderIds: [Int] {
@@ -2700,7 +2686,7 @@ private struct OpposingCommandersTabView: View {
             var bestLoss = StreakInfo.empty
 
             for cmdId in entry.ids {
-                for c in commanderCardMap[cmdId]?.colorIdentity ?? [] where !colors.contains(c) {
+                for c in store.commanderCardCache[cmdId]?.colorIdentity ?? [] where !colors.contains(c) {
                     colors.append(c)
                 }
             }
@@ -2752,10 +2738,11 @@ private struct OpposingCommandersTabView: View {
             }
 
             let resolvedNames = entry.ids.compactMap { id -> String? in
-                guard let name = commanderCardMap[id]?.name, !name.isEmpty else { return nil }
+                guard let name = store.commanderCardCache[id]?.name, !name.isEmpty else { return nil }
                 return name
             }
-            let displayName = resolvedNames.isEmpty ? "Unknown Commander" : resolvedNames.joined(separator: " / ")
+            let fallbackName = store.isLoadingCommanders ? "Loading..." : "Unknown Commander"
+            let displayName = resolvedNames.isEmpty ? fallbackName : resolvedNames.joined(separator: " / ")
 
             return OpposingCommanderSummary(
                 id: key,
@@ -2890,17 +2877,8 @@ private struct OpposingCommandersTabView: View {
                 }
             }
             .frame(minWidth: 460)
-            .task(id: "\(store.matches.count)-\(store.cardDBStatus)") {
-                let ids = allCommanderIds.filter { commanderCardMap[$0] == nil }
-                guard !ids.isEmpty else { return }
-                let resolved = await store.resolveCards(forCardIds: ids)
-                var updated = commanderCardMap
-                for item in resolved {
-                    if let info = item.cardInfo {
-                        updated[item.grpId] = info
-                    }
-                }
-                commanderCardMap = updated
+            .task {
+                await store.preloadCommanderCards()
             }
 
             if let summary = selectedSummary {
