@@ -12,10 +12,13 @@ Native macOS match statistics dashboard, deck inspector, and local opponent trac
   - Per-day breakdown table displaying total games played, win/loss record, win %, **On Play** and **On Draw** win % with match counts, and time played.
 - **Matches History & Match Details**:
   - Distinguishes **Brawl** (`Play_Brawl_Historic`) from **Competitive Brawl** (`Brawl_Ladder`, ranked/challenge queues).
-  - Brawl and Competitive Brawl rows display both decks' commanders and color identity icons.
+  - Brawl and Competitive Brawl rows display both decks' commanders and full **color identity** icons (including mana symbols in rules text, excluding reminder text).
+  - Aborted/no-winner matches are kept and recorded as **Draw** instead of Incomplete.
+  - Ignores `GameObjectType_Ability` log objects when tracking opponent seen cards so ability IDs don't collide with card `grpId`s.
   - Search by deck, opponent, commander, format, or notes, and filter by format, result (**Both / Wins / Losses**), or one or more dates via a **multi-day calendar picker** (days with recorded matches are marked with a dot).
   - Match inspector displays the match **Event ID**, seen opponent cards, and a **turn-by-turn event log** of what happened each turn.
 - **Deck Inspector & Version History**:
+  - Hides decks with no games played by default, with a **Show all decks** toggle (and hidden count) to view unplayed decks.
   - Deck stats including record, win %, On Play / On Draw win %, and per-deck **longest win/loss streaks with dates**.
   - **Compact, expandable card rows** showing quantity, name, and mana icons; clicking a row expands the card image, type line, and full rules text (loaded on demand via Scryfall).
   - Group the main deck by **All**, **Card Type**, or **Mana Value** (with Lands separated).
