@@ -883,9 +883,18 @@ private struct MatchesTabView: View {
                     HStack(alignment: .center, spacing: 10) {
                         ResultBadge(result: match.result)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(match.deckName) vs \(match.opponentName)")
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
+                            HStack(spacing: 8) {
+                                Text(match.deckName)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(match.opponentName)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                if !isBrawl && !match.opponentColors.isEmpty {
+                                    ManaPipsView(colors: match.opponentColors)
+                                }
+                            }
 
                             if isBrawl {
                                 let pCmdIds = playerCommanderIds(for: match)
@@ -908,9 +917,7 @@ private struct MatchesTabView: View {
                                             .lineLimit(1)
                                     }
 
-                                    Text("vs")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tertiary)
+                                    Spacer()
 
                                     HStack(spacing: 4) {
                                         Image(systemName: "crown.fill")
@@ -938,10 +945,7 @@ private struct MatchesTabView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        if !isBrawl {
-                            ManaPipsView(colors: match.opponentColors)
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.vertical, 3)
                     .tag(match.id)
