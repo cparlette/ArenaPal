@@ -933,6 +933,7 @@ private struct MatchesTabView: View {
                                 }
                                 Text("\(match.turnCount) turns")
                                 Text(FormatHelpers.duration(match.durationSeconds))
+                                Text(match.startedAt.formatted(date: .abbreviated, time: .omitted))
                             }
                             .font(.caption2)
                             .foregroundStyle(.secondary)
